@@ -155,7 +155,7 @@ class UpstreamError(MaasError):
     """HTTP 502 upstream inference error."""
 
     http_status = 502
-    error_type = "upstream_error"
+    error_type = "api_error"
     code = "upstream_error"
 
 
@@ -163,8 +163,42 @@ class UpstreamTimeoutError(MaasError):
     """HTTP 504 upstream inference timeout."""
 
     http_status = 504
-    error_type = "upstream_error"
+    error_type = "api_error"
     code = "upstream_timeout"
+
+
+class ModelNotFoundError(NotFoundError):
+    """HTTP 404 requested model is not registered."""
+
+    code = "model_not_found"
+
+
+class ModelNotAllowedError(MaasError):
+    """HTTP 403 virtual key is not authorized for the requested model."""
+
+    http_status = 403
+    error_type = "invalid_request_error"
+    code = "model_not_allowed"
+
+
+class ModelUnavailableError(MaasError):
+    """HTTP 503 requested model is disabled or unavailable."""
+
+    http_status = 503
+    error_type = "api_error"
+    code = "model_unavailable"
+
+
+class StreamingNotSupportedError(InvalidRequestError):
+    """HTTP 400 streaming requested before SSE proxy support is enabled."""
+
+    code = "streaming_not_supported"
+
+
+class UpstreamBadRequestError(InvalidRequestError):
+    """HTTP 400 upstream rejected request parameters."""
+
+    code = "upstream_bad_request"
 
 
 def _build_error_headers(

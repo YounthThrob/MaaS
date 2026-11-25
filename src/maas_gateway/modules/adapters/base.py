@@ -1,0 +1,31 @@
+"""Pluggable ChatAdapter protocol for upstream model protocol translation (ADP-01)."""
+
+from typing import Any, Protocol
+
+from maas_gateway.modules.adapters.schemas import (
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+    UpstreamRequest,
+)
+from maas_gateway.modules.registry import ModelRecord
+
+
+class ChatAdapter(Protocol):
+    """Protocol implemented by every provider/model chat adapter."""
+
+    def build_request(
+        self,
+        request: ChatCompletionRequest,
+        model: ModelRecord,
+        api_key: str | None,
+    ) -> UpstreamRequest:
+        """Translate a gateway chat request into an upstream HTTP request."""
+        ...
+
+    def parse_response(
+        self,
+        raw_body: dict[str, Any],  # Any: raw JSON object from upstream
+        model: ModelRecord,
+    ) -> ChatCompletionResponse:
+        """Normalize an upstream JSON response into OpenAI ChatCompletionResponse."""
+        ...

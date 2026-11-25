@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI
 
 from maas_gateway import __version__
@@ -16,8 +17,10 @@ from maas_gateway.core.config import Settings
 from maas_gateway.core.db import create_engine_and_sessionmaker
 from maas_gateway.core.errors import register_exception_handlers
 from maas_gateway.core.logging import configure_logging
+from maas_gateway.modules.adapters import AdapterService
 from maas_gateway.modules.gateway import GatewayService, VirtualKeyCache
 from maas_gateway.modules.registry import RegistryService
+from maas_gateway.pipeline import ChatPipeline
 
 
 def create_app(
@@ -46,6 +49,20 @@ def create_app(
             app_settings.key_hash_salt.get_secret_value(),
             auth_cache=auth_cache,
         )
+        http_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(
+                connect=app_settings.upstream_connect_timeout,
+                read=app_settings.upstream_read_timeout,
+                write=app_settings.upstream_write_timeout,
+                pool=app_settings.upstream_pool_timeout,
+            ),
+            limits=httpx.Limits(
+                max_connections=app_settings.upstream_max_connections,
+                max_keepalive_connections=app_settings.upstream_max_keepalive_connections,
+            ),
+        )
+        adapter_service = AdapterService()
+        chat_pipeline = ChatPipeline(registry_service, adapter_service, http_client)
         try:
             if app_settings.models_config:
                 await registry_service.sync_from_config(Path(app_settings.models_config))
@@ -54,9 +71,13 @@ def create_app(
             application.state.registry_service = registry_service
             application.state.auth_cache = auth_cache
             application.state.gateway_service = gateway_service
+            application.state.http_client = http_client
+            application.state.adapter_service = adapter_service
+            application.state.chat_pipeline = chat_pipeline
             application.state.started_at = app_clock.now()
             yield
         finally:
+            await http_client.aclose()
             await engine.dispose()
 
     application = FastAPI(

@@ -11,6 +11,7 @@ from maas_gateway.core.logging import get_logger
 from maas_gateway.core.security import verify_secret_token
 from maas_gateway.modules.gateway import AuthContext, GatewayService
 from maas_gateway.modules.registry import RegistryService
+from maas_gateway.pipeline import ChatPipeline
 
 _BEARER_PREFIX = "Bearer "
 _logger = get_logger("maas_gateway.admin_auth")
@@ -62,6 +63,11 @@ def get_registry_service(request: Request) -> RegistryService:
 def get_gateway_service(request: Request) -> GatewayService:
     """Return the singleton GatewayService mounted on app.state."""
     return cast(GatewayService, request.app.state.gateway_service)
+
+
+def get_chat_pipeline(request: Request) -> ChatPipeline:
+    """Return the singleton ChatPipeline mounted on app.state."""
+    return cast(ChatPipeline, request.app.state.chat_pipeline)
 
 
 async def authenticate_virtual_key(request: Request) -> AuthContext:

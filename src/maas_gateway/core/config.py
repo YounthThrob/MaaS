@@ -52,3 +52,34 @@ class Settings(BaseSettings):
         ge=1,
         description="Maximum entries in the in-memory virtual key auth cache",
     )
+
+    upstream_connect_timeout: float = Field(
+        default=5.0,
+        gt=0,
+        description="Upstream httpx connect timeout in seconds",
+    )
+    upstream_read_timeout: float = Field(
+        default=60.0,
+        gt=0,
+        description="Upstream httpx read timeout in seconds",
+    )
+    upstream_write_timeout: float = Field(
+        default=10.0,
+        gt=0,
+        description="Upstream httpx write timeout in seconds",
+    )
+    upstream_pool_timeout: float = Field(
+        default=5.0,
+        gt=0,
+        description="Upstream httpx connection pool timeout in seconds",
+    )
+    upstream_max_connections: int = Field(
+        default=200,
+        ge=1,
+        description="Upstream httpx max total connections",
+    )
+    upstream_max_keepalive_connections: int = Field(
+        default=50,
+        ge=1,
+        description="Upstream httpx max keepalive connections",
+    )

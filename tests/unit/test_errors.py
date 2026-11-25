@@ -29,8 +29,8 @@ from maas_gateway.core.errors import (
         (ConflictError, 409, "invalid_request_error", "conflict"),
         (RateLimitError, 429, "rate_limit_error", "rate_limit_exceeded"),
         (InternalServerError, 500, "server_error", "internal_error"),
-        (UpstreamError, 502, "upstream_error", "upstream_error"),
-        (UpstreamTimeoutError, 504, "upstream_error", "upstream_timeout"),
+        (UpstreamError, 502, "api_error", "upstream_error"),
+        (UpstreamTimeoutError, 504, "api_error", "upstream_timeout"),
     ],
 )
 def test_maas_error_subclasses_defaults(
