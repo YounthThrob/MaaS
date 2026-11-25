@@ -1,15 +1,27 @@
 """Pydantic v2 immutable DTOs and validation contracts for Model Registry (REG-01~04)."""
 
+import base64
+import binascii
+import json
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from enum import Enum
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
+from maas_gateway.core.errors import InvalidRequestError
 from maas_gateway.core.security import validate_secret_ref_name
 
 _MAX_PRICE_DECIMAL_PLACES = 8
+_PRICE_QUANT = Decimal("0.00000001")
 
 
 class ProviderType(str, Enum):
@@ -163,3 +175,205 @@ class ModelsConfigFile(BaseModel):
             dup_str = ", ".join(sorted(set(duplicates)))
             raise ValueError(f"Duplicate model_id entries in models config: {dup_str}")
         return self
+
+
+def encode_model_cursor(last_model_id: str) -> str:
+    """Encode a keyset pagination cursor for model_id ordering."""
+    payload = json.dumps({"last_model_id": last_model_id}, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(payload).decode("ascii")
+
+
+def decode_model_cursor(cursor: str) -> str:
+    """Decode and validate an opaque keyset pagination cursor."""
+    if not cursor or not cursor.strip():
+        raise InvalidRequestError("Invalid pagination cursor", param="cursor")
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeEncodeError, UnicodeDecodeError, binascii.Error, json.JSONDecodeError) as exc:
+        raise InvalidRequestError("Invalid pagination cursor", param="cursor") from exc
+
+    if not isinstance(parsed, dict) or set(parsed.keys()) != {"last_model_id"}:
+        raise InvalidRequestError("Invalid pagination cursor", param="cursor")
+    last_id = parsed.get("last_model_id")
+    if not isinstance(last_id, str) or not last_id:
+        raise InvalidRequestError("Invalid pagination cursor", param="cursor")
+    return last_id
+
+
+class ModelCreateRequest(BaseModel):
+    """Control-plane payload for POST /admin/v1/models."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=128)
+    provider: ProviderType
+    upstream_model: str = Field(min_length=1, max_length=256)
+    api_base: str = Field(min_length=1, max_length=512)
+    api_key_ref: str | None = Field(default=None, max_length=128)
+    context_window: int = Field(gt=0)
+    max_output_tokens: int = Field(gt=0)
+
+    capabilities: ModelCapabilities = Field(default_factory=ModelCapabilities)
+    quality_tier: int = Field(ge=1, le=5)
+    baseline_ttft_ms: int = Field(gt=0)
+
+    input_price_per_1m: Decimal = Field(default=Decimal("0"))
+    output_price_per_1m: Decimal = Field(default=Decimal("0"))
+    currency: str = Field(default="CNY", min_length=1, max_length=8)
+
+    deployment_region: str = Field(min_length=1, max_length=64)
+    deployment_type: DeploymentType
+    compliance_level: ComplianceLevel
+    health_status: HealthStatus = Field(default=HealthStatus.ACTIVE)
+
+    @field_validator("api_base")
+    @classmethod
+    def _validate_api_base(cls, value: str) -> str:
+        parsed = urlparse(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("api_base must be a valid HTTP or HTTPS URL")
+        return value.strip()
+
+    @field_validator("api_key_ref", mode="before")
+    @classmethod
+    def _validate_api_key_ref(cls, value: object) -> str | None:
+        if value is None or value == "":
+            return None
+        if not isinstance(value, str):
+            raise ValueError("api_key_ref must be an environment variable name string")
+        return validate_secret_ref_name(value)
+
+    @field_validator("input_price_per_1m", "output_price_per_1m", mode="before")
+    @classmethod
+    def _validate_price(cls, value: object) -> Decimal:
+        return _coerce_price_decimal(value)
+
+    @model_validator(mode="after")
+    def _validate_cross_fields(self) -> "ModelCreateRequest":
+        if self.max_output_tokens > self.context_window:
+            raise ValueError("max_output_tokens must not exceed context_window")
+        if (
+            self.compliance_level is ComplianceLevel.L3_CONFIDENTIAL
+            and self.deployment_type is not DeploymentType.PRIVATE_GPU
+        ):
+            raise ValueError(
+                "compliance_level L3_CONFIDENTIAL requires deployment_type private_gpu"
+            )
+        return self
+
+    def to_record(self) -> ModelRecord:
+        """Convert validated create payload to an immutable ModelRecord."""
+        return ModelRecord(**self.model_dump())
+
+
+class ModelUpdateRequest(BaseModel):
+    """Control-plane partial update payload for PATCH /admin/v1/models/{model_id}."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: ProviderType | None = None
+    upstream_model: str | None = Field(default=None, min_length=1, max_length=256)
+    api_base: str | None = Field(default=None, min_length=1, max_length=512)
+    api_key_ref: str | None = Field(default=None, max_length=128)
+    context_window: int | None = Field(default=None, gt=0)
+    max_output_tokens: int | None = Field(default=None, gt=0)
+
+    capabilities: ModelCapabilities | None = None
+    quality_tier: int | None = Field(default=None, ge=1, le=5)
+    baseline_ttft_ms: int | None = Field(default=None, gt=0)
+
+    input_price_per_1m: Decimal | None = None
+    output_price_per_1m: Decimal | None = None
+    currency: str | None = Field(default=None, min_length=1, max_length=8)
+
+    deployment_region: str | None = Field(default=None, min_length=1, max_length=64)
+    deployment_type: DeploymentType | None = None
+    compliance_level: ComplianceLevel | None = None
+    health_status: HealthStatus | None = None
+
+    @field_validator("api_base")
+    @classmethod
+    def _validate_api_base(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = urlparse(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("api_base must be a valid HTTP or HTTPS URL")
+        return value.strip()
+
+    @field_validator("api_key_ref", mode="before")
+    @classmethod
+    def _validate_api_key_ref(cls, value: object) -> str | None:
+        if value is None or value == "":
+            return None
+        if not isinstance(value, str):
+            raise ValueError("api_key_ref must be an environment variable name string")
+        return validate_secret_ref_name(value)
+
+    @field_validator("input_price_per_1m", "output_price_per_1m", mode="before")
+    @classmethod
+    def _validate_price(cls, value: object) -> Decimal | None:
+        if value is None:
+            return None
+        return _coerce_price_decimal(value)
+
+    @model_validator(mode="after")
+    def _reject_null_on_non_nullable_fields(self) -> "ModelUpdateRequest":
+        for field_name in self.model_fields_set:
+            if field_name != "api_key_ref" and getattr(self, field_name) is None:
+                raise ValueError(f"Field '{field_name}' cannot be null")
+        return self
+
+
+class ModelResponse(BaseModel):
+    """Control-plane serialized model metadata response (never contains resolved secrets)."""
+
+    model_id: str
+    provider: ProviderType
+    upstream_model: str
+    api_base: str
+    api_key_ref: str | None
+    context_window: int
+    max_output_tokens: int
+    capabilities: ModelCapabilities
+    quality_tier: int
+    baseline_ttft_ms: int
+    input_price_per_1m: Decimal
+    output_price_per_1m: Decimal
+    currency: str
+    deployment_region: str
+    deployment_type: DeploymentType
+    compliance_level: ComplianceLevel
+    health_status: HealthStatus
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    @field_serializer("input_price_per_1m", "output_price_per_1m")
+    def _serialize_decimal(self, value: Decimal) -> str:
+        return format(value.quantize(_PRICE_QUANT), "f")
+
+    @classmethod
+    def from_record(cls, record: ModelRecord) -> "ModelResponse":
+        """Build a response DTO from an immutable ModelRecord."""
+        return cls(**record.model_dump())
+
+
+class ModelListQuery(BaseModel):
+    """Query parameters for GET /admin/v1/models."""
+
+    limit: int = Field(default=20, ge=1, le=100)
+    cursor: str | None = None
+    status: HealthStatus | None = None
+    provider: ProviderType | None = None
+    deployment_type: DeploymentType | None = None
+    compliance_level: ComplianceLevel | None = None
+
+
+class ModelListResponse(BaseModel):
+    """Cursor-paginated response for GET /admin/v1/models."""
+
+    data: list[ModelResponse]
+    has_more: bool
+    next_cursor: str | None = None

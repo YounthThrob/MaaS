@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from maas_gateway import __version__
+from maas_gateway.api.admin import admin_router
 from maas_gateway.api.health import router as health_router
 from maas_gateway.api.middleware import TraceIdMiddleware
 from maas_gateway.core.clock import Clock, SystemClock
@@ -53,6 +54,7 @@ def create_app(
     application.add_middleware(TraceIdMiddleware)
     register_exception_handlers(application)
     application.include_router(health_router)
+    application.include_router(admin_router)
 
     return application
 

@@ -27,3 +27,7 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+
+# Local UI prototype and Sites deployment bundle
+sites/maas-gateway-console-prototype/
+sites/maas-gateway-console-bundle.tar.gz

@@ -111,3 +111,37 @@ async def test_reg03_and_reg06_repository_decimal_roundtrip_and_idempotent_upser
         assert [m.model_id for m in all_models] == ["custom-dynamic-model", "qwen-14b-private"]
     finally:
         await engine.dispose()
+
+
+async def test_reg06_repository_crud_and_cursor_pagination(tmp_path: Path) -> None:
+    """REG-06: Repository create/update/delete and keyset cursor pagination work cleanly."""
+    db_url = f"sqlite+aiosqlite:///{(tmp_path / 'repo_crud.db').as_posix()}"
+    await asyncio.to_thread(command.upgrade, _alembic_config(db_url), "head")
+
+    t0 = datetime(2026, 11, 25, 11, 0, 0, tzinfo=timezone.utc)
+    clock = _MutableClock(t0)
+    engine, session_factory = create_engine_and_sessionmaker(db_url)
+    try:
+        repo = RegistryRepository(session_factory, clock)
+        for mid in ("model-c", "model-a", "model-b"):
+            await repo.create(_make_record(mid))
+
+        page1, has_more1 = await repo.list_paginated(limit=2)
+        assert [m.model_id for m in page1] == ["model-a", "model-b"]
+        assert has_more1 is True
+
+        page2, has_more2 = await repo.list_paginated(limit=2, after_model_id=page1[-1].model_id)
+        assert [m.model_id for m in page2] == ["model-c"]
+        assert has_more2 is False
+
+        clock.current = t0 + timedelta(minutes=1)
+        updated = await repo.update("model-a", _make_record("model-a", baseline_ttft_ms=190))
+        assert updated is not None
+        assert updated.baseline_ttft_ms == 190
+        assert updated.created_at == t0
+
+        assert await repo.delete("model-b") is True
+        assert await repo.delete("model-b") is False
+        assert await repo.get_by_id("model-b") is None
+    finally:
+        await engine.dispose()

@@ -5,6 +5,7 @@ import pytest
 from maas_gateway.core.errors import (
     AuthenticationError,
     BudgetExceededError,
+    ConflictError,
     InternalServerError,
     InvalidRequestError,
     MaasError,
@@ -25,6 +26,7 @@ from maas_gateway.core.errors import (
         (BudgetExceededError, 402, "budget_exceeded_error", "budget_exceeded"),
         (PermissionDeniedError, 403, "permission_error", "permission_denied"),
         (NotFoundError, 404, "invalid_request_error", "not_found"),
+        (ConflictError, 409, "invalid_request_error", "conflict"),
         (RateLimitError, 429, "rate_limit_error", "rate_limit_exceeded"),
         (InternalServerError, 500, "server_error", "internal_error"),
         (UpstreamError, 502, "upstream_error", "upstream_error"),

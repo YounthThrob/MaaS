@@ -110,6 +110,14 @@ class NotFoundError(MaasError):
     code = "not_found"
 
 
+class ConflictError(MaasError):
+    """HTTP 409 resource state or uniqueness conflict."""
+
+    http_status = 409
+    error_type = "invalid_request_error"
+    code = "conflict"
+
+
 class RateLimitError(MaasError):
     """HTTP 429 rate limit exceeded."""
 

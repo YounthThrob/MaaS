@@ -122,3 +122,64 @@ class RegistryRepository:
         async with self._session_factory() as session:
             row = await session.get(ModelRegistryORM, model_id)
             return _orm_to_record(row) if row is not None else None
+
+    async def create(self, record: ModelRecord) -> ModelRecord:
+        """Insert a new model record and return the persisted DTO."""
+        now = self._clock.now()
+        async with self._session_factory() as session, session.begin():
+            row = ModelRegistryORM(model_id=record.model_id, created_at=now)
+            _apply_record_fields(row, record, now)
+            session.add(row)
+            await session.flush()
+            return _orm_to_record(row)
+
+    async def update(self, model_id: str, record: ModelRecord) -> ModelRecord | None:
+        """Update an existing model record in place, preserving created_at."""
+        now = self._clock.now()
+        async with self._session_factory() as session, session.begin():
+            row = await session.get(ModelRegistryORM, model_id)
+            if row is None:
+                return None
+            _apply_record_fields(row, record, now)
+            await session.flush()
+            return _orm_to_record(row)
+
+    async def delete(self, model_id: str) -> bool:
+        """Physically delete a model record; returns True if deleted, False if missing."""
+        async with self._session_factory() as session, session.begin():
+            row = await session.get(ModelRegistryORM, model_id)
+            if row is None:
+                return False
+            await session.delete(row)
+            await session.flush()
+            return True
+
+    async def list_paginated(
+        self,
+        *,
+        limit: int,
+        after_model_id: str | None = None,
+        status: HealthStatus | None = None,
+        provider: ProviderType | None = None,
+        deployment_type: DeploymentType | None = None,
+        compliance_level: ComplianceLevel | None = None,
+    ) -> tuple[list[ModelRecord], bool]:
+        """Return a cursor-paginated slice ordered by model_id ASC plus has_more flag."""
+        async with self._session_factory() as session:
+            stmt = select(ModelRegistryORM)
+            if after_model_id is not None:
+                stmt = stmt.where(ModelRegistryORM.model_id > after_model_id)
+            if status is not None:
+                stmt = stmt.where(ModelRegistryORM.health_status == status.value)
+            if provider is not None:
+                stmt = stmt.where(ModelRegistryORM.provider == provider.value)
+            if deployment_type is not None:
+                stmt = stmt.where(ModelRegistryORM.deployment_type == deployment_type.value)
+            if compliance_level is not None:
+                stmt = stmt.where(ModelRegistryORM.compliance_level == compliance_level.value)
+
+            stmt = stmt.order_by(ModelRegistryORM.model_id.asc()).limit(limit + 1)
+            rows = list((await session.execute(stmt)).scalars().all())
+            has_more = len(rows) > limit
+            page = rows[:limit]
+            return [_orm_to_record(row) for row in page], has_more
