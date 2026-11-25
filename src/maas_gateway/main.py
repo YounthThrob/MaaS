@@ -15,6 +15,7 @@ from maas_gateway.core.config import Settings
 from maas_gateway.core.db import create_engine_and_sessionmaker
 from maas_gateway.core.errors import register_exception_handlers
 from maas_gateway.core.logging import configure_logging
+from maas_gateway.modules.gateway import GatewayService
 from maas_gateway.modules.registry import RegistryService
 
 
@@ -33,12 +34,18 @@ def create_app(
         application.state.db_engine = engine
         application.state.session_factory = session_factory
         registry_service = RegistryService(session_factory, app_clock)
+        gateway_service = GatewayService(
+            session_factory,
+            app_clock,
+            app_settings.key_hash_salt.get_secret_value(),
+        )
         try:
             if app_settings.models_config:
                 await registry_service.sync_from_config(Path(app_settings.models_config))
             else:
                 await registry_service.refresh_snapshot()
             application.state.registry_service = registry_service
+            application.state.gateway_service = gateway_service
             yield
         finally:
             await engine.dispose()

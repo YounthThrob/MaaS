@@ -1,8 +1,11 @@
 """Async SQLAlchemy 2.0 database engine, session factory, and declarative base."""
 
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
-from sqlalchemy.engine import make_url
+from sqlalchemy import Numeric, TypeDecorator
+from sqlalchemy.engine import Dialect, make_url
 from sqlalchemy.ext.asyncio import (
     AsyncAttrs,
     AsyncEngine,
@@ -11,6 +14,27 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.orm import DeclarativeBase
+
+
+class DecimalNumeric(TypeDecorator[Decimal]):
+    """Cross-database Numeric(18, 8) preserving exact Decimal precision on SQLite & PostgreSQL."""
+
+    impl = Numeric(18, 8, asdecimal=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: Decimal | None, dialect: Dialect) -> Any:  # Any: driver val
+        if value is None:
+            return None
+        if dialect.name == "sqlite":
+            return format(value, "f")
+        return value
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> Decimal | None:  # Any: raw val
+        if value is None:
+            return None
+        if isinstance(value, Decimal):
+            return value
+        return Decimal(str(value))
 
 
 class Base(AsyncAttrs, DeclarativeBase):
