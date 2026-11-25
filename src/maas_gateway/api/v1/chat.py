@@ -22,10 +22,12 @@ async def create_chat_completion(
     pipeline: Annotated[ChatPipeline, Depends(get_chat_pipeline)],
 ) -> ChatCompletionResponse | StreamingResponse:
     """Proxy a non-streaming or SSE streaming OpenAI chat completion request."""
+    scene = http_request.headers.get("x-maas-scene")
     if payload.stream:
         stream_result = await pipeline.stream_complete(
             payload,
             auth,
+            scene=scene,
             is_disconnected=http_request.is_disconnected,
         )
         return StreamingResponse(
@@ -34,7 +36,7 @@ async def create_chat_completion(
             headers=stream_result.headers,
         )
 
-    result = await pipeline.complete(payload, auth)
+    result = await pipeline.complete(payload, auth, scene=scene)
     for header_name, header_val in result.headers.items():
         response.headers[header_name] = header_val
     return result.response

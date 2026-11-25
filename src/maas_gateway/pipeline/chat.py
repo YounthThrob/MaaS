@@ -19,6 +19,7 @@ from maas_gateway.core.errors import (
 from maas_gateway.core.logging import get_logger
 from maas_gateway.core.security import SecretRefError, resolve_secret_ref
 from maas_gateway.modules.adapters import (
+    AdapterContext,
     AdapterService,
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -180,6 +181,8 @@ class ChatPipeline:
         self,
         request: ChatCompletionRequest,
         auth: AuthContext,
+        *,
+        scene: str | None = None,
     ) -> ChatPipelineResult:
         """Execute non-streaming chat completion for an authenticated virtual key."""
         model = self._resolve_and_authorize_model(request, auth)
@@ -189,10 +192,14 @@ class ChatPipeline:
             )
 
         reservation = await self._reserve_rate_limit(request, auth)
+        adapter_ctx = AdapterContext(
+            scene=scene,
+            tool_fallback_mode=self._adapters.default_tool_fallback_mode,
+        )
         try:
-            adapter = self._adapters.get_adapter(model.provider.value)
+            adapter = self._adapters.resolve_adapter(model)
             api_key = self._resolve_upstream_api_key(model)
-            upstream_req = adapter.build_request(request, model, api_key)
+            upstream_req = adapter.build_request(request, model, api_key, context=adapter_ctx)
 
             try:
                 resp = await self._http_client.request(
@@ -223,7 +230,7 @@ class ChatPipeline:
             if not isinstance(raw_body, dict):
                 raise UpstreamError("Upstream returned unexpected response format")
 
-            chat_response = adapter.parse_response(raw_body, model)
+            chat_response = adapter.parse_response(raw_body, model, context=adapter_ctx)
         except Exception:
             if self._gateway is not None:
                 await self._gateway.release_token_reservation(reservation)
@@ -254,6 +261,7 @@ class ChatPipeline:
         request: ChatCompletionRequest,
         auth: AuthContext,
         *,
+        scene: str | None = None,
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
         on_complete: Callable[[StreamUsageSummary], None] | None = None,
     ) -> ChatStreamResult:
@@ -263,10 +271,14 @@ class ChatPipeline:
             raise StreamingNotSupportedError(f"Model '{model.model_id}' does not support streaming")
 
         reservation = await self._reserve_rate_limit(request, auth)
+        adapter_ctx = AdapterContext(
+            scene=scene,
+            tool_fallback_mode=self._adapters.default_tool_fallback_mode,
+        )
         try:
-            adapter = self._adapters.get_adapter(model.provider.value)
+            adapter = self._adapters.resolve_adapter(model)
             api_key = self._resolve_upstream_api_key(model)
-            upstream_req = adapter.build_request(request, model, api_key)
+            upstream_req = adapter.build_request(request, model, api_key, context=adapter_ctx)
 
             base_timeout = self._http_client.timeout
             stream_timeout = httpx.Timeout(

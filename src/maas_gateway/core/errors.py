@@ -213,6 +213,12 @@ class StreamingNotSupportedError(InvalidRequestError):
     code = "streaming_not_supported"
 
 
+class ToolsNotSupportedError(InvalidRequestError):
+    """HTTP 400 tools requested against a model that does not support tool_calling."""
+
+    code = "tools_not_supported"
+
+
 class UpstreamBadRequestError(InvalidRequestError):
     """HTTP 400 upstream rejected request parameters."""
 

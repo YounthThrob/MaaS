@@ -33,6 +33,7 @@ class ProviderType(str, Enum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     DEEPSEEK = "deepseek"
+    QWEN = "qwen"
     OPENAI_COMPATIBLE = "openai_compatible"
 
 

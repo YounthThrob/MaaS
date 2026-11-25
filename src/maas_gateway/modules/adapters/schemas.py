@@ -1,8 +1,56 @@
-"""OpenAI-compatible chat completion DTOs and upstream request contract (ADP-01)."""
+"""OpenAI-compatible chat completion DTOs and upstream request contract (ADP-01~03)."""
 
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class FunctionDefinition(BaseModel):
+    """OpenAI function tool definition."""
+
+    model_config = ConfigDict(extra="allow")
+
+    name: str = Field(min_length=1)
+    description: str | None = None
+    parameters: dict[str, Any] | None = None  # Any: arbitrary JSON Schema
+
+
+class ToolDefinition(BaseModel):
+    """OpenAI tool definition (currently type='function')."""
+
+    model_config = ConfigDict(extra="allow")
+
+    type: Literal["function"]
+    function: FunctionDefinition
+
+
+class FunctionCall(BaseModel):
+    """OpenAI assistant function call entry."""
+
+    model_config = ConfigDict(extra="allow")
+
+    name: str = Field(min_length=1)
+    arguments: str
+
+
+class ToolCall(BaseModel):
+    """OpenAI assistant tool_calls entry."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str = Field(min_length=1)
+    type: Literal["function"] = "function"
+    function: FunctionCall
+
+
+@dataclass
+class AdapterContext:
+    """Per-request adapter execution context (scene, tool fallback state)."""
+
+    scene: str | None = None
+    tool_fallback_mode: Literal["error", "prompt_json"] = "error"
+    tool_fallback_active: bool = False
 
 
 class ChatMessage(BaseModel):
@@ -12,6 +60,7 @@ class ChatMessage(BaseModel):
 
     role: str = Field(min_length=1)
     content: str | list[dict[str, Any]] | None = None  # Any: multimodal content parts
+    tool_calls: list[ToolCall] | None = None
 
 
 class ChatCompletionRequest(BaseModel):
@@ -23,6 +72,8 @@ class ChatCompletionRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1)
     stream: bool = False
     stream_options: dict[str, Any] | None = None  # Any: OpenAI stream_options mapping
+    tools: list[ToolDefinition] | None = None
+    tool_choice: str | dict[str, Any] | None = None  # Any: OpenAI tool_choice union
 
 
 class ChatChoice(BaseModel):

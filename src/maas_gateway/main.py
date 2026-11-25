@@ -72,7 +72,10 @@ def create_app(
                 max_keepalive_connections=app_settings.upstream_max_keepalive_connections,
             ),
         )
-        adapter_service = AdapterService()
+        adapter_service = AdapterService(
+            scene_prompts=app_settings.scene_system_prompts,
+            tool_call_fallback_mode=app_settings.tool_call_fallback_mode,
+        )
         chat_pipeline = ChatPipeline(
             registry_service,
             adapter_service,

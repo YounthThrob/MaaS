@@ -110,3 +110,12 @@ class Settings(BaseSettings):
         ge=1,
         description="Optional fallback TPM limit when a virtual key does not specify tpm_limit",
     )
+
+    tool_call_fallback_mode: Literal["error", "prompt_json"] = Field(
+        default="error",
+        description="Fallback behavior when tools are sent to a model with tool_calling=false",
+    )
+    scene_system_prompts: dict[str, str] = Field(
+        default_factory=dict,
+        description="Mapping from X-Maas-Scene name to system prompt template prefix",
+    )

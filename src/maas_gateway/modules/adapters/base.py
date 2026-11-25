@@ -3,6 +3,7 @@
 from typing import Any, Protocol
 
 from maas_gateway.modules.adapters.schemas import (
+    AdapterContext,
     ChatCompletionRequest,
     ChatCompletionResponse,
     NormalizedStreamChunk,
@@ -19,6 +20,8 @@ class ChatAdapter(Protocol):
         request: ChatCompletionRequest,
         model: ModelRecord,
         api_key: str | None,
+        *,
+        context: AdapterContext | None = None,
     ) -> UpstreamRequest:
         """Translate a gateway chat request into an upstream HTTP request."""
         ...
@@ -27,6 +30,8 @@ class ChatAdapter(Protocol):
         self,
         raw_body: dict[str, Any],  # Any: raw JSON object from upstream
         model: ModelRecord,
+        *,
+        context: AdapterContext | None = None,
     ) -> ChatCompletionResponse:
         """Normalize an upstream JSON response into OpenAI ChatCompletionResponse."""
         ...

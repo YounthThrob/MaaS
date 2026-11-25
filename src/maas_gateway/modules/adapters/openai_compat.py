@@ -7,7 +7,9 @@ from pydantic import ValidationError
 
 from maas_gateway.core.errors import UpstreamError
 from maas_gateway.core.logging import get_logger
+from maas_gateway.modules.adapters.prompt import PromptNormalizer
 from maas_gateway.modules.adapters.schemas import (
+    AdapterContext,
     ChatCompletionRequest,
     ChatCompletionResponse,
     NormalizedStreamChunk,
@@ -15,7 +17,8 @@ from maas_gateway.modules.adapters.schemas import (
     UsageInfo,
 )
 from maas_gateway.modules.adapters.streaming import encode_sse_data
-from maas_gateway.modules.registry import ModelRecord
+from maas_gateway.modules.adapters.tools import ToolCallAdapter
+from maas_gateway.modules.registry import ModelRecord, ProviderType
 
 _logger = get_logger("maas_gateway.adapters.openai_compat")
 
@@ -23,13 +26,33 @@ _logger = get_logger("maas_gateway.adapters.openai_compat")
 class OpenAICompatibleAdapter:
     """Stateless adapter for OpenAI-compatible /v1/chat/completions endpoints."""
 
+    def __init__(
+        self,
+        *,
+        prompt_normalizer: PromptNormalizer | None = None,
+        tool_adapter: ToolCallAdapter | None = None,
+        map_developer_to_system: bool | None = None,
+        merge_system_messages: bool = False,
+    ) -> None:
+        self._prompt_normalizer = prompt_normalizer or PromptNormalizer()
+        self._tool_adapter = tool_adapter or ToolCallAdapter()
+        self._map_developer_to_system = map_developer_to_system
+        self._merge_system_messages = merge_system_messages
+
+    def _should_map_developer(self, model: ModelRecord) -> bool:
+        if self._map_developer_to_system is not None:
+            return self._map_developer_to_system
+        return model.provider is not ProviderType.OPENAI
+
     def build_request(
         self,
         request: ChatCompletionRequest,
         model: ModelRecord,
         api_key: str | None,
+        *,
+        context: AdapterContext | None = None,
     ) -> UpstreamRequest:
-        """Build upstream POST /v1/chat/completions payload replacing model with upstream_model."""
+        """Build upstream POST /v1/chat/completions payload with Prompt & Tool adaptation."""
         base = model.api_base.rstrip("/")
         url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
 
@@ -37,9 +60,30 @@ class OpenAICompatibleAdapter:
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
 
+        fallback_mode = context.tool_fallback_mode if context is not None else "error"
+        tool_prep = self._tool_adapter.prepare_request(
+            request,
+            model,
+            fallback_mode=fallback_mode,
+        )
+        if context is not None and tool_prep.fallback_active:
+            context.tool_fallback_active = True
+
+        normalized_messages = self._prompt_normalizer.normalize_messages(
+            request.messages,
+            map_developer_to_system=self._should_map_developer(model),
+            merge_system_messages=self._merge_system_messages,
+            scene=context.scene if context is not None else None,
+            extra_system_suffix=tool_prep.fallback_prompt,
+        )
+
         body = request.model_dump(exclude_none=True)
         body["model"] = model.upstream_model
+        body["messages"] = normalized_messages
         body["stream"] = request.stream
+        if not tool_prep.include_native_tools:
+            body.pop("tools", None)
+            body.pop("tool_choice", None)
         if request.stream:
             stream_options = dict(request.stream_options) if request.stream_options else {}
             stream_options["include_usage"] = True
@@ -51,9 +95,15 @@ class OpenAICompatibleAdapter:
         self,
         raw_body: dict[str, Any],  # Any: raw JSON object from upstream
         model: ModelRecord,
+        *,
+        context: AdapterContext | None = None,
     ) -> ChatCompletionResponse:
-        """Validate upstream response and normalize the model field back to gateway model_id."""
-        normalized = dict(raw_body)
+        """Validate upstream response, normalize tool_calls, and rewrite model to model_id."""
+        fallback_active = context.tool_fallback_active if context is not None else False
+        normalized = self._tool_adapter.normalize_response(
+            raw_body,
+            fallback_active=fallback_active,
+        )
         normalized["model"] = model.model_id
         try:
             return ChatCompletionResponse.model_validate(normalized)
