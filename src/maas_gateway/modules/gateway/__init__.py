@@ -1,6 +1,14 @@
 """Gateway module public exports (api-gateway)."""
 
 from maas_gateway.modules.gateway.cache import VirtualKeyCache
+from maas_gateway.modules.gateway.rate_limiter import (
+    InMemorySlidingWindowRateLimiter,
+    RateLimitDecision,
+    RateLimiter,
+    RateLimitReservation,
+    estimate_request_tokens,
+    estimate_text_tokens,
+)
 from maas_gateway.modules.gateway.schemas import (
     AuthContext,
     ComplianceLevel,
@@ -28,8 +36,12 @@ __all__ = [
     "CostCenterListResponse",
     "CostCenterResponse",
     "GatewayService",
+    "InMemorySlidingWindowRateLimiter",
     "KeyStatus",
     "LimitAction",
+    "RateLimitDecision",
+    "RateLimitReservation",
+    "RateLimiter",
     "TenantCreateRequest",
     "TenantListResponse",
     "TenantResponse",
@@ -40,4 +52,6 @@ __all__ = [
     "VirtualKeyIssuedResponse",
     "VirtualKeyListResponse",
     "VirtualKeyResponse",
+    "estimate_request_tokens",
+    "estimate_text_tokens",
 ]

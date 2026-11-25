@@ -1,14 +1,20 @@
 """Gateway service: tenants, cost centers, virtual key issuance, revocation, and hash lookup."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from decimal import Decimal
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from maas_gateway.core.clock import Clock
-from maas_gateway.core.errors import AuthenticationError, InvalidRequestError, NotFoundError
+from maas_gateway.core.errors import (
+    AuthenticationError,
+    InvalidRequestError,
+    NotFoundError,
+    RateLimitExceededError,
+)
 from maas_gateway.core.logging import get_logger
 from maas_gateway.core.security import (
     VIRTUAL_KEY_PREFIX,
@@ -18,6 +24,11 @@ from maas_gateway.core.security import (
     verify_secret_token,
 )
 from maas_gateway.modules.gateway.cache import VirtualKeyCache
+from maas_gateway.modules.gateway.rate_limiter import (
+    RateLimiter,
+    RateLimitReservation,
+    estimate_request_tokens,
+)
 from maas_gateway.modules.gateway.repository import GatewayRepository
 from maas_gateway.modules.gateway.schemas import (
     AuthContext,
@@ -55,12 +66,18 @@ class GatewayService:
         key_hash_salt: str,
         *,
         auth_cache: VirtualKeyCache | None = None,
+        rate_limiter: RateLimiter | None = None,
+        default_rpm_limit: int | None = None,
+        default_tpm_limit: int | None = None,
         on_key_revoked: Callable[[str], None] | None = None,
     ) -> None:
         self._repo = GatewayRepository(session_factory)
         self._clock = clock
         self._key_hash_salt = key_hash_salt
         self._auth_cache = auth_cache
+        self._rate_limiter = rate_limiter
+        self._default_rpm_limit = default_rpm_limit
+        self._default_tpm_limit = default_tpm_limit
         self._on_key_revoked = on_key_revoked
         self._logger = get_logger("maas_gateway.gateway")
 
@@ -324,3 +341,70 @@ class GatewayService:
     async def get_key_by_hash(self, key_hash: str) -> VirtualKeyAuthRecord | None:
         """Lookup a virtual key auth record by salted SHA-256 hash (used by data-plane auth)."""
         return await self._repo.get_key_by_hash(key_hash)
+
+    async def check_and_reserve_rate_limit(
+        self,
+        auth: AuthContext,
+        *,
+        messages: Sequence[Any],  # Any: ChatMessage or dict-like messages
+        tools: Sequence[Any] | None = None,  # Any: optional OpenAI tool definitions
+    ) -> RateLimitReservation | None:
+        """Enforce virtual key RPM/TPM sliding window limits before upstream invocation."""
+        if self._rate_limiter is None:
+            return None
+
+        effective_rpm = auth.rpm_limit if auth.rpm_limit is not None else self._default_rpm_limit
+        effective_tpm = auth.tpm_limit if auth.tpm_limit is not None else self._default_tpm_limit
+        if effective_rpm is None and effective_tpm is None:
+            return None
+
+        estimated = estimate_request_tokens(messages, tools)
+        decision = await self._rate_limiter.check_and_reserve(
+            key_id=auth.key_id,
+            rpm_limit=effective_rpm,
+            tpm_limit=effective_tpm,
+            estimated_tokens=estimated,
+        )
+        if not decision.allowed:
+            retry_after = decision.retry_after or 1
+            limit_type = decision.limit_type or "rate"
+            self._logger.warning(
+                "rate_limit_exceeded",
+                tenant_id=auth.tenant_id,
+                key_id=auth.key_id,
+                limit_type=limit_type,
+                limit=decision.limit,
+                retry_after=retry_after,
+            )
+            raise RateLimitExceededError(
+                f"{limit_type.upper()} rate limit exceeded",
+                retry_after=retry_after,
+            )
+        return decision.reservation
+
+    async def record_token_usage(
+        self,
+        reservation: RateLimitReservation | None,
+        *,
+        actual_total_tokens: int,
+    ) -> None:
+        """Update a reserved TPM slot with actual or heuristic total tokens."""
+        if self._rate_limiter is None or reservation is None:
+            return
+        await self._rate_limiter.record_usage(
+            key_id=reservation.key_id,
+            reservation_id=reservation.reservation_id,
+            actual_total_tokens=actual_total_tokens,
+        )
+
+    async def release_token_reservation(
+        self,
+        reservation: RateLimitReservation | None,
+    ) -> None:
+        """Release a TPM reservation after upstream failure while keeping RPM count."""
+        if self._rate_limiter is None or reservation is None:
+            return
+        await self._rate_limiter.release_reservation(
+            key_id=reservation.key_id,
+            reservation_id=reservation.reservation_id,
+        )

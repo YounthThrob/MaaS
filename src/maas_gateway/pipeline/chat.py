@@ -31,7 +31,12 @@ from maas_gateway.modules.adapters.streaming import (
     estimate_tokens_from_char_count,
     iter_sse_frames,
 )
-from maas_gateway.modules.gateway import AuthContext
+from maas_gateway.modules.gateway import (
+    AuthContext,
+    GatewayService,
+    RateLimitReservation,
+    estimate_text_tokens,
+)
 from maas_gateway.modules.registry import DeploymentType, HealthStatus, ModelRecord, RegistryService
 
 _MAX_UPSTREAM_MSG_LEN = 500
@@ -94,12 +99,14 @@ class ChatPipeline:
         adapters: AdapterService,
         http_client: httpx.AsyncClient,
         *,
+        gateway: GatewayService | None = None,
         stream_read_timeout: float = 120.0,
         on_stream_complete: Callable[[StreamUsageSummary], None] | None = None,
     ) -> None:
         self._registry = registry
         self._adapters = adapters
         self._http_client = http_client
+        self._gateway = gateway
         self._stream_read_timeout = stream_read_timeout
         self._on_stream_complete = on_stream_complete
         self._logger = get_logger("maas_gateway.pipeline.chat")
@@ -154,6 +161,21 @@ class ChatPipeline:
             )
             raise UpstreamError(f"Upstream inference service returned HTTP {resp.status_code}")
 
+    async def _reserve_rate_limit(
+        self,
+        request: ChatCompletionRequest,
+        auth: AuthContext,
+    ) -> RateLimitReservation | None:
+        if self._gateway is None:
+            return None
+        extra_tools = getattr(request, "tools", None)
+        tools = extra_tools if isinstance(extra_tools, list) else None
+        return await self._gateway.check_and_reserve_rate_limit(
+            auth,
+            messages=request.messages,
+            tools=tools,
+        )
+
     async def complete(
         self,
         request: ChatCompletionRequest,
@@ -166,40 +188,62 @@ class ChatPipeline:
                 "Use stream_complete() for streaming chat completion requests"
             )
 
-        adapter = self._adapters.get_adapter(model.provider.value)
-        api_key = self._resolve_upstream_api_key(model)
-        upstream_req = adapter.build_request(request, model, api_key)
-
+        reservation = await self._reserve_rate_limit(request, auth)
         try:
-            resp = await self._http_client.request(
-                upstream_req.method,
-                upstream_req.url,
-                headers=upstream_req.headers,
-                json=upstream_req.json_body,
+            adapter = self._adapters.get_adapter(model.provider.value)
+            api_key = self._resolve_upstream_api_key(model)
+            upstream_req = adapter.build_request(request, model, api_key)
+
+            try:
+                resp = await self._http_client.request(
+                    upstream_req.method,
+                    upstream_req.url,
+                    headers=upstream_req.headers,
+                    json=upstream_req.json_body,
+                )
+            except httpx.TimeoutException as exc:
+                self._logger.warning("upstream_timeout", model_id=model.model_id)
+                raise UpstreamTimeoutError("Upstream inference request timed out") from exc
+            except httpx.HTTPError as exc:
+                self._logger.warning(
+                    "upstream_http_error",
+                    model_id=model.model_id,
+                    exc_type=type(exc).__name__,
+                )
+                raise UpstreamError("Upstream inference request failed") from exc
+
+            self._raise_for_upstream_status(resp, model.model_id)
+
+            try:
+                raw_body = resp.json()
+            except ValueError as exc:
+                self._logger.warning("upstream_invalid_json", model_id=model.model_id)
+                raise UpstreamError("Upstream returned invalid JSON") from exc
+
+            if not isinstance(raw_body, dict):
+                raise UpstreamError("Upstream returned unexpected response format")
+
+            chat_response = adapter.parse_response(raw_body, model)
+        except Exception:
+            if self._gateway is not None:
+                await self._gateway.release_token_reservation(reservation)
+            raise
+
+        if self._gateway is not None and reservation is not None:
+            if chat_response.usage is not None:
+                total_tokens = chat_response.usage.total_tokens
+            else:
+                output_text = "".join(
+                    choice.message.content
+                    for choice in chat_response.choices
+                    if isinstance(choice.message.content, str)
+                )
+                total_tokens = reservation.estimated_tokens + estimate_text_tokens(output_text)
+            await self._gateway.record_token_usage(
+                reservation,
+                actual_total_tokens=total_tokens,
             )
-        except httpx.TimeoutException as exc:
-            self._logger.warning("upstream_timeout", model_id=model.model_id)
-            raise UpstreamTimeoutError("Upstream inference request timed out") from exc
-        except httpx.HTTPError as exc:
-            self._logger.warning(
-                "upstream_http_error",
-                model_id=model.model_id,
-                exc_type=type(exc).__name__,
-            )
-            raise UpstreamError("Upstream inference request failed") from exc
 
-        self._raise_for_upstream_status(resp, model.model_id)
-
-        try:
-            raw_body = resp.json()
-        except ValueError as exc:
-            self._logger.warning("upstream_invalid_json", model_id=model.model_id)
-            raise UpstreamError("Upstream returned invalid JSON") from exc
-
-        if not isinstance(raw_body, dict):
-            raise UpstreamError("Upstream returned unexpected response format")
-
-        chat_response = adapter.parse_response(raw_body, model)
         return ChatPipelineResult(
             response=chat_response,
             headers=_build_maas_headers(model.model_id),
@@ -218,44 +262,50 @@ class ChatPipeline:
         if not model.capabilities.streaming:
             raise StreamingNotSupportedError(f"Model '{model.model_id}' does not support streaming")
 
-        adapter = self._adapters.get_adapter(model.provider.value)
-        api_key = self._resolve_upstream_api_key(model)
-        upstream_req = adapter.build_request(request, model, api_key)
-
-        base_timeout = self._http_client.timeout
-        stream_timeout = httpx.Timeout(
-            connect=base_timeout.connect,
-            read=self._stream_read_timeout,
-            write=base_timeout.write,
-            pool=base_timeout.pool,
-        )
-        httpx_req = self._http_client.build_request(
-            upstream_req.method,
-            upstream_req.url,
-            headers=upstream_req.headers,
-            json=upstream_req.json_body,
-            timeout=stream_timeout,
-        )
-
+        reservation = await self._reserve_rate_limit(request, auth)
         try:
-            upstream_resp = await self._http_client.send(httpx_req, stream=True)
-        except httpx.TimeoutException as exc:
-            self._logger.warning("upstream_stream_connect_timeout", model_id=model.model_id)
-            raise UpstreamTimeoutError("Upstream inference request timed out") from exc
-        except httpx.HTTPError as exc:
-            self._logger.warning(
-                "upstream_stream_connect_error",
-                model_id=model.model_id,
-                exc_type=type(exc).__name__,
-            )
-            raise UpstreamError("Upstream inference request failed") from exc
+            adapter = self._adapters.get_adapter(model.provider.value)
+            api_key = self._resolve_upstream_api_key(model)
+            upstream_req = adapter.build_request(request, model, api_key)
 
-        if upstream_resp.status_code >= 400:
+            base_timeout = self._http_client.timeout
+            stream_timeout = httpx.Timeout(
+                connect=base_timeout.connect,
+                read=self._stream_read_timeout,
+                write=base_timeout.write,
+                pool=base_timeout.pool,
+            )
+            httpx_req = self._http_client.build_request(
+                upstream_req.method,
+                upstream_req.url,
+                headers=upstream_req.headers,
+                json=upstream_req.json_body,
+                timeout=stream_timeout,
+            )
+
             try:
-                await upstream_resp.aread()
-            finally:
-                await upstream_resp.aclose()
-            self._raise_for_upstream_status(upstream_resp, model.model_id)
+                upstream_resp = await self._http_client.send(httpx_req, stream=True)
+            except httpx.TimeoutException as exc:
+                self._logger.warning("upstream_stream_connect_timeout", model_id=model.model_id)
+                raise UpstreamTimeoutError("Upstream inference request timed out") from exc
+            except httpx.HTTPError as exc:
+                self._logger.warning(
+                    "upstream_stream_connect_error",
+                    model_id=model.model_id,
+                    exc_type=type(exc).__name__,
+                )
+                raise UpstreamError("Upstream inference request failed") from exc
+
+            if upstream_resp.status_code >= 400:
+                try:
+                    await upstream_resp.aread()
+                finally:
+                    await upstream_resp.aclose()
+                self._raise_for_upstream_status(upstream_resp, model.model_id)
+        except Exception:
+            if self._gateway is not None:
+                await self._gateway.release_token_reservation(reservation)
+            raise
 
         headers = {
             "Cache-Control": "no-cache",
@@ -311,6 +361,11 @@ class ChatPipeline:
                         completion_tokens=completion_est,
                         total_tokens=prompt_est + completion_est,
                         is_estimated=True,
+                    )
+                if self._gateway is not None and reservation is not None:
+                    await self._gateway.record_token_usage(
+                        reservation,
+                        actual_total_tokens=summary.total_tokens,
                     )
                 if on_complete is not None:
                     on_complete(summary)

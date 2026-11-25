@@ -139,12 +139,26 @@ class RateLimitError(MaasError):
     ) -> None:
         merged_headers = dict(headers) if headers else {}
         if retry_after is not None:
-            merged_headers["Retry-After"] = str(retry_after)
+            merged_headers["Retry-After"] = str(max(1, retry_after))
         super().__init__(
             message,
             code=code,
             headers=merged_headers or None,
         )
+
+
+class RateLimitExceededError(RateLimitError):
+    """HTTP 429 virtual key RPM/TPM rate limit exceeded with mandatory Retry-After header."""
+
+    def __init__(
+        self,
+        message: str = "Rate limit exceeded",
+        *,
+        retry_after: int = 1,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.retry_after = max(1, retry_after)
+        super().__init__(message, retry_after=self.retry_after, headers=headers)
 
 
 class InternalServerError(MaasError):

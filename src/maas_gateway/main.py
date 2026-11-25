@@ -18,7 +18,11 @@ from maas_gateway.core.db import create_engine_and_sessionmaker
 from maas_gateway.core.errors import register_exception_handlers
 from maas_gateway.core.logging import configure_logging
 from maas_gateway.modules.adapters import AdapterService
-from maas_gateway.modules.gateway import GatewayService, VirtualKeyCache
+from maas_gateway.modules.gateway import (
+    GatewayService,
+    InMemorySlidingWindowRateLimiter,
+    VirtualKeyCache,
+)
 from maas_gateway.modules.registry import RegistryService
 from maas_gateway.pipeline import ChatPipeline
 
@@ -43,11 +47,18 @@ def create_app(
             ttl_seconds=app_settings.auth_cache_ttl_seconds,
             max_size=app_settings.auth_cache_max_size,
         )
+        rate_limiter = InMemorySlidingWindowRateLimiter(
+            app_clock,
+            window_seconds=app_settings.rate_limit_window_seconds,
+        )
         gateway_service = GatewayService(
             session_factory,
             app_clock,
             app_settings.key_hash_salt.get_secret_value(),
             auth_cache=auth_cache,
+            rate_limiter=rate_limiter,
+            default_rpm_limit=app_settings.default_rpm_limit,
+            default_tpm_limit=app_settings.default_tpm_limit,
         )
         http_client = httpx.AsyncClient(
             timeout=httpx.Timeout(
@@ -66,6 +77,7 @@ def create_app(
             registry_service,
             adapter_service,
             http_client,
+            gateway=gateway_service,
             stream_read_timeout=app_settings.upstream_stream_read_timeout,
         )
         try:

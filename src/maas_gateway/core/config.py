@@ -1,5 +1,7 @@
 """Application configuration loaded via environment variables."""
 
+from typing import Literal
+
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -87,4 +89,24 @@ class Settings(BaseSettings):
         default=50,
         ge=1,
         description="Upstream httpx max keepalive connections",
+    )
+
+    rate_limit_backend: Literal["memory"] = Field(
+        default="memory",
+        description="Rate limiter backend implementation",
+    )
+    rate_limit_window_seconds: int = Field(
+        default=60,
+        ge=1,
+        description="Sliding window duration in seconds for RPM/TPM rate limiting",
+    )
+    default_rpm_limit: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional fallback RPM limit when a virtual key does not specify rpm_limit",
+    )
+    default_tpm_limit: int | None = Field(
+        default=None,
+        ge=1,
+        description="Optional fallback TPM limit when a virtual key does not specify tpm_limit",
     )
