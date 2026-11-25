@@ -24,7 +24,7 @@ rules:
     - 涉及新增第三方依赖、对外 API 变更或数据库 Schema 变更时必须显式说明
   specs:
     - 需求使用 SHALL/MUST 表述，每条 Requirement 至少一个 Scenario（GIVEN/WHEN/THEN）
-    - Requirement 标题后标注 PRD 编号，如 "Requirement: 虚拟 Key 哈希存储 (GW-02)"
+    - "Requirement 标题后标注 PRD 编号，如 Requirement: 虚拟 Key 哈希存储 (GW-02)"
     - 涉及接口时写明 HTTP 方法、路径、状态码及 OpenAI 格式错误码
   design:
     - 说明代码落位（src/maas_gateway 下的模块/文件）并遵守 AGENTS.md 分层依赖规则
