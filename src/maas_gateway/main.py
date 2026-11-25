@@ -17,7 +17,7 @@ from maas_gateway.core.config import Settings
 from maas_gateway.core.db import create_engine_and_sessionmaker
 from maas_gateway.core.errors import register_exception_handlers
 from maas_gateway.core.logging import configure_logging
-from maas_gateway.modules.adapters import AdapterService
+from maas_gateway.modules.adapters import AdapterService, StructuredOutputConfig
 from maas_gateway.modules.gateway import (
     GatewayService,
     InMemorySlidingWindowRateLimiter,
@@ -75,6 +75,10 @@ def create_app(
         adapter_service = AdapterService(
             scene_prompts=app_settings.scene_system_prompts,
             tool_call_fallback_mode=app_settings.tool_call_fallback_mode,
+            structured_output_config=StructuredOutputConfig(
+                validate_output=app_settings.adapter_validate_structured_output,
+                vllm_guided_decoding_mode=app_settings.adapter_vllm_guided_decoding_mode,
+            ),
         )
         chat_pipeline = ChatPipeline(
             registry_service,

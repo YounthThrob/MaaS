@@ -119,3 +119,11 @@ class Settings(BaseSettings):
         default_factory=dict,
         description="Mapping from X-Maas-Scene name to system prompt template prefix",
     )
+    adapter_validate_structured_output: bool = Field(
+        default=False,
+        description="Validate non-streaming JSON output when response_format requests JSON",
+    )
+    adapter_vllm_guided_decoding_mode: Literal["response_format", "guided_json"] = Field(
+        default="response_format",
+        description="vLLM structured output mode: response_format (v0.6+) or guided_json",
+    )

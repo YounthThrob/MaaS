@@ -219,6 +219,18 @@ class ToolsNotSupportedError(InvalidRequestError):
     code = "tools_not_supported"
 
 
+class ResponseFormatNotSupportedError(InvalidRequestError):
+    """HTTP 400 structured output response_format requested on a model without json_schema."""
+
+    code = "response_format_not_supported"
+
+
+class InvalidStructuredOutputError(UpstreamError):
+    """HTTP 502 upstream returned invalid JSON for a structured output request."""
+
+    code = "invalid_structured_output"
+
+
 class UpstreamBadRequestError(InvalidRequestError):
     """HTTP 400 upstream rejected request parameters."""
 

@@ -17,6 +17,12 @@ from maas_gateway.modules.adapters.schemas import (
     UsageInfo,
 )
 from maas_gateway.modules.adapters.streaming import encode_sse_data
+from maas_gateway.modules.adapters.structured_output import (
+    StructuredOutputConfig,
+    adapt_response_format_payload,
+    validate_model_supports_response_format,
+    validate_structured_output_response,
+)
 from maas_gateway.modules.adapters.tools import ToolCallAdapter
 from maas_gateway.modules.registry import ModelRecord, ProviderType
 
@@ -31,11 +37,13 @@ class OpenAICompatibleAdapter:
         *,
         prompt_normalizer: PromptNormalizer | None = None,
         tool_adapter: ToolCallAdapter | None = None,
+        structured_output_config: StructuredOutputConfig | None = None,
         map_developer_to_system: bool | None = None,
         merge_system_messages: bool = False,
     ) -> None:
         self._prompt_normalizer = prompt_normalizer or PromptNormalizer()
         self._tool_adapter = tool_adapter or ToolCallAdapter()
+        self._structured_output_config = structured_output_config or StructuredOutputConfig()
         self._map_developer_to_system = map_developer_to_system
         self._merge_system_messages = merge_system_messages
 
@@ -60,6 +68,8 @@ class OpenAICompatibleAdapter:
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
 
+        validate_model_supports_response_format(request.response_format, model)
+
         fallback_mode = context.tool_fallback_mode if context is not None else "error"
         tool_prep = self._tool_adapter.prepare_request(
             request,
@@ -77,10 +87,16 @@ class OpenAICompatibleAdapter:
             extra_system_suffix=tool_prep.fallback_prompt,
         )
 
-        body = request.model_dump(exclude_none=True)
+        body = request.model_dump(by_alias=True, exclude_none=True)
         body["model"] = model.upstream_model
         body["messages"] = normalized_messages
         body["stream"] = request.stream
+        adapt_response_format_payload(
+            body,
+            request.response_format,
+            provider=model.provider,
+            vllm_mode=self._structured_output_config.vllm_guided_decoding_mode,
+        )
         if not tool_prep.include_native_tools:
             body.pop("tools", None)
             body.pop("tool_choice", None)
@@ -97,6 +113,7 @@ class OpenAICompatibleAdapter:
         model: ModelRecord,
         *,
         context: AdapterContext | None = None,
+        request: ChatCompletionRequest | None = None,
     ) -> ChatCompletionResponse:
         """Validate upstream response, normalize tool_calls, and rewrite model to model_id."""
         fallback_active = context.tool_fallback_active if context is not None else False
@@ -106,9 +123,21 @@ class OpenAICompatibleAdapter:
         )
         normalized["model"] = model.model_id
         try:
-            return ChatCompletionResponse.model_validate(normalized)
+            response = ChatCompletionResponse.model_validate(normalized)
         except ValidationError as exc:
             raise UpstreamError("Invalid response payload from upstream") from exc
+
+        if (
+            self._structured_output_config.validate_output
+            and request is not None
+            and request.response_format is not None
+        ):
+            validate_structured_output_response(
+                response,
+                request.response_format,
+                model_id=model.model_id,
+            )
+        return response
 
     def normalize_stream_chunk(
         self,

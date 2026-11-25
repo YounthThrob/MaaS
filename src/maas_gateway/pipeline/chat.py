@@ -230,7 +230,12 @@ class ChatPipeline:
             if not isinstance(raw_body, dict):
                 raise UpstreamError("Upstream returned unexpected response format")
 
-            chat_response = adapter.parse_response(raw_body, model, context=adapter_ctx)
+            chat_response = adapter.parse_response(
+                raw_body,
+                model,
+                context=adapter_ctx,
+                request=request,
+            )
         except Exception:
             if self._gateway is not None:
                 await self._gateway.release_token_reservation(reservation)

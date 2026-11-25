@@ -1,9 +1,51 @@
-"""OpenAI-compatible chat completion DTOs and upstream request contract (ADP-01~03)."""
+"""OpenAI-compatible chat completion DTOs and upstream request contract (ADP-01~04)."""
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class TextResponseFormat(BaseModel):
+    """OpenAI plain text response_format."""
+
+    model_config = ConfigDict(extra="allow")
+
+    type: Literal["text"]
+
+
+class JsonObjectResponseFormat(BaseModel):
+    """OpenAI JSON object response_format."""
+
+    model_config = ConfigDict(extra="allow")
+
+    type: Literal["json_object"]
+
+
+class JsonSchemaSpec(BaseModel):
+    """OpenAI json_schema specification inside response_format."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+    name: str = Field(min_length=1)
+    schema_: dict[str, Any] = Field(alias="schema")  # Any: arbitrary JSON Schema object
+    description: str | None = None
+    strict: bool | None = None
+
+
+class JsonSchemaResponseFormat(BaseModel):
+    """OpenAI structured JSON Schema response_format."""
+
+    model_config = ConfigDict(extra="allow")
+
+    type: Literal["json_schema"]
+    json_schema: JsonSchemaSpec
+
+
+ResponseFormat = Annotated[
+    TextResponseFormat | JsonObjectResponseFormat | JsonSchemaResponseFormat,
+    Field(discriminator="type"),
+]
 
 
 class FunctionDefinition(BaseModel):
@@ -61,6 +103,7 @@ class ChatMessage(BaseModel):
     role: str = Field(min_length=1)
     content: str | list[dict[str, Any]] | None = None  # Any: multimodal content parts
     tool_calls: list[ToolCall] | None = None
+    refusal: str | None = None
 
 
 class ChatCompletionRequest(BaseModel):
@@ -74,6 +117,7 @@ class ChatCompletionRequest(BaseModel):
     stream_options: dict[str, Any] | None = None  # Any: OpenAI stream_options mapping
     tools: list[ToolDefinition] | None = None
     tool_choice: str | dict[str, Any] | None = None  # Any: OpenAI tool_choice union
+    response_format: ResponseFormat | None = None
 
 
 class ChatChoice(BaseModel):

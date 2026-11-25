@@ -8,6 +8,7 @@ from maas_gateway.modules.adapters.base import ChatAdapter
 from maas_gateway.modules.adapters.openai_compat import OpenAICompatibleAdapter
 from maas_gateway.modules.adapters.prompt import PromptNormalizer
 from maas_gateway.modules.adapters.qwen import QwenAdapter
+from maas_gateway.modules.adapters.structured_output import StructuredOutputConfig
 from maas_gateway.modules.adapters.tools import ToolCallAdapter
 from maas_gateway.modules.registry import ModelRecord, ProviderType
 
@@ -20,18 +21,22 @@ class AdapterService:
         *,
         scene_prompts: Mapping[str, str] | None = None,
         tool_call_fallback_mode: Literal["error", "prompt_json"] = "error",
+        structured_output_config: StructuredOutputConfig | None = None,
     ) -> None:
         self._tool_call_fallback_mode: Literal["error", "prompt_json"] = tool_call_fallback_mode
         prompt_normalizer = PromptNormalizer(scene_prompts)
         tool_adapter = ToolCallAdapter()
+        so_config = structured_output_config or StructuredOutputConfig()
 
         openai_compat = OpenAICompatibleAdapter(
             prompt_normalizer=prompt_normalizer,
             tool_adapter=tool_adapter,
+            structured_output_config=so_config,
         )
         self._qwen_adapter = QwenAdapter(
             prompt_normalizer=prompt_normalizer,
             tool_adapter=tool_adapter,
+            structured_output_config=so_config,
         )
         self._adapters: dict[str, ChatAdapter] = {
             ProviderType.VLLM.value: openai_compat,

@@ -12,14 +12,20 @@ from maas_gateway.modules.adapters.schemas import (
     ChatMessage,
     FunctionCall,
     FunctionDefinition,
+    JsonObjectResponseFormat,
+    JsonSchemaResponseFormat,
+    JsonSchemaSpec,
     NormalizedStreamChunk,
+    ResponseFormat,
     StreamUsageSummary,
+    TextResponseFormat,
     ToolCall,
     ToolDefinition,
     UpstreamRequest,
     UsageInfo,
 )
 from maas_gateway.modules.adapters.service import AdapterService
+from maas_gateway.modules.adapters.structured_output import StructuredOutputConfig
 from maas_gateway.modules.adapters.tools import ToolCallAdapter
 
 __all__ = [
@@ -32,11 +38,17 @@ __all__ = [
     "ChatMessage",
     "FunctionCall",
     "FunctionDefinition",
+    "JsonObjectResponseFormat",
+    "JsonSchemaResponseFormat",
+    "JsonSchemaSpec",
     "NormalizedStreamChunk",
     "OpenAICompatibleAdapter",
     "PromptNormalizer",
     "QwenAdapter",
+    "ResponseFormat",
     "StreamUsageSummary",
+    "StructuredOutputConfig",
+    "TextResponseFormat",
     "ToolCall",
     "ToolCallAdapter",
     "ToolDefinition",

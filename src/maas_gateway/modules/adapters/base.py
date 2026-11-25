@@ -32,6 +32,7 @@ class ChatAdapter(Protocol):
         model: ModelRecord,
         *,
         context: AdapterContext | None = None,
+        request: ChatCompletionRequest | None = None,
     ) -> ChatCompletionResponse:
         """Normalize an upstream JSON response into OpenAI ChatCompletionResponse."""
         ...
