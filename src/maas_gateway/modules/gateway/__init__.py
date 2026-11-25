@@ -1,6 +1,8 @@
 """Gateway module public exports (api-gateway)."""
 
+from maas_gateway.modules.gateway.cache import VirtualKeyCache
 from maas_gateway.modules.gateway.schemas import (
+    AuthContext,
     ComplianceLevel,
     CostCenterCreateRequest,
     CostCenterListResponse,
@@ -20,6 +22,7 @@ from maas_gateway.modules.gateway.schemas import (
 from maas_gateway.modules.gateway.service import GatewayService
 
 __all__ = [
+    "AuthContext",
     "ComplianceLevel",
     "CostCenterCreateRequest",
     "CostCenterListResponse",
@@ -32,6 +35,7 @@ __all__ = [
     "TenantResponse",
     "TenantStatus",
     "VirtualKeyAuthRecord",
+    "VirtualKeyCache",
     "VirtualKeyCreateRequest",
     "VirtualKeyIssuedResponse",
     "VirtualKeyListResponse",

@@ -8,17 +8,27 @@ from uuid import uuid4
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from maas_gateway.core.clock import Clock
-from maas_gateway.core.errors import InvalidRequestError, NotFoundError
+from maas_gateway.core.errors import AuthenticationError, InvalidRequestError, NotFoundError
 from maas_gateway.core.logging import get_logger
-from maas_gateway.core.security import generate_virtual_key, hash_virtual_key, mask_key_prefix
+from maas_gateway.core.security import (
+    VIRTUAL_KEY_PREFIX,
+    generate_virtual_key,
+    hash_virtual_key,
+    mask_key_prefix,
+    verify_secret_token,
+)
+from maas_gateway.modules.gateway.cache import VirtualKeyCache
 from maas_gateway.modules.gateway.repository import GatewayRepository
 from maas_gateway.modules.gateway.schemas import (
+    AuthContext,
     CostCenterCreateRequest,
     CostCenterListResponse,
     CostCenterResponse,
+    KeyStatus,
     TenantCreateRequest,
     TenantListResponse,
     TenantResponse,
+    TenantStatus,
     VirtualKeyAuthRecord,
     VirtualKeyCreateRequest,
     VirtualKeyIssuedResponse,
@@ -44,11 +54,13 @@ class GatewayService:
         clock: Clock,
         key_hash_salt: str,
         *,
+        auth_cache: VirtualKeyCache | None = None,
         on_key_revoked: Callable[[str], None] | None = None,
     ) -> None:
         self._repo = GatewayRepository(session_factory)
         self._clock = clock
         self._key_hash_salt = key_hash_salt
+        self._auth_cache = auth_cache
         self._on_key_revoked = on_key_revoked
         self._logger = get_logger("maas_gateway.gateway")
 
@@ -255,6 +267,9 @@ class GatewayService:
                 code="key_not_found",
             )
         revoked, key_hash = result
+        if self._auth_cache is not None:
+            self._auth_cache.invalidate_by_key_id(key_id)
+            self._auth_cache.invalidate_by_key_hash(key_hash)
         if self._on_key_revoked is not None:
             self._on_key_revoked(key_hash)
         self._logger.info(
@@ -264,6 +279,47 @@ class GatewayService:
             key_prefix=revoked.key_prefix,
         )
         return revoked
+
+    async def authenticate_key(self, raw_key: str) -> AuthContext:
+        """Authenticate a raw virtual API key with in-memory TTL cache and expiry checks."""
+        if not raw_key or not raw_key.startswith(VIRTUAL_KEY_PREFIX):
+            raise AuthenticationError("Invalid API key", code="invalid_api_key")
+
+        key_hash = hash_virtual_key(raw_key, self._key_hash_salt)
+        now = self._clock.now()
+
+        if self._auth_cache is not None:
+            cached = self._auth_cache.get(key_hash)
+            if cached is not None:
+                if cached.expires_at is not None and cached.expires_at <= now:
+                    self._auth_cache.invalidate_by_key_hash(key_hash)
+                    raise AuthenticationError("Invalid API key", code="invalid_api_key")
+                return cached.auth_context
+
+        lookup = await self._repo.get_key_with_tenant_status_by_hash(key_hash)
+        if lookup is None:
+            raise AuthenticationError("Invalid API key", code="invalid_api_key")
+
+        record, tenant_status, stored_hash = lookup
+        if not verify_secret_token(key_hash, stored_hash):
+            raise AuthenticationError("Invalid API key", code="invalid_api_key")
+        if record.status is not KeyStatus.ACTIVE or tenant_status is not TenantStatus.ACTIVE:
+            raise AuthenticationError("Invalid API key", code="invalid_api_key")
+        if record.expires_at is not None and record.expires_at <= now:
+            raise AuthenticationError("Invalid API key", code="invalid_api_key")
+
+        auth_ctx = AuthContext(
+            tenant_id=record.tenant_id,
+            cost_center_id=record.cost_center_id,
+            key_id=record.id,
+            allowed_models=record.allowed_models,
+            max_compliance_level=record.max_compliance_level,
+            rpm_limit=record.rpm_limit,
+            tpm_limit=record.tpm_limit,
+        )
+        if self._auth_cache is not None:
+            self._auth_cache.put(key_hash, auth_ctx, record.expires_at)
+        return auth_ctx
 
     async def get_key_by_hash(self, key_hash: str) -> VirtualKeyAuthRecord | None:
         """Lookup a virtual key auth record by salted SHA-256 hash (used by data-plane auth)."""

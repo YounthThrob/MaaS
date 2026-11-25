@@ -6,6 +6,7 @@ import json
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from enum import Enum
+from typing import Literal
 from urllib.parse import urlparse
 
 from pydantic import (
@@ -377,3 +378,19 @@ class ModelListResponse(BaseModel):
     data: list[ModelResponse]
     has_more: bool
     next_cursor: str | None = None
+
+
+class OpenAIModelObject(BaseModel):
+    """OpenAI-compatible model object for GET /v1/models (excludes internal config)."""
+
+    id: str
+    object: Literal["model"] = "model"
+    created: int
+    owned_by: str
+
+
+class OpenAIModelListResponse(BaseModel):
+    """OpenAI-compatible model list envelope for GET /v1/models."""
+
+    object: Literal["list"] = "list"
+    data: list[OpenAIModelObject]

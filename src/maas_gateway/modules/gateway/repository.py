@@ -284,6 +284,27 @@ class GatewayRepository:
             row = (await session.execute(stmt)).scalar_one_or_none()
             return _key_to_auth_record(row) if row is not None else None
 
+    async def get_key_with_tenant_status_by_hash(
+        self,
+        key_hash: str,
+    ) -> tuple[VirtualKeyAuthRecord, TenantStatus, str] | None:
+        """Fetch a key record joined with its tenant's status and stored hash."""
+        async with self._session_factory() as session:
+            stmt = (
+                select(VirtualKeyORM, TenantORM.status)
+                .join(TenantORM, VirtualKeyORM.tenant_id == TenantORM.id)
+                .where(VirtualKeyORM.key_hash == key_hash)
+            )
+            result = (await session.execute(stmt)).one_or_none()
+            if result is None:
+                return None
+            key_row, tenant_status = result
+            return (
+                _key_to_auth_record(key_row),
+                TenantStatus(tenant_status),
+                key_row.key_hash,
+            )
+
     async def revoke_key(self, key_id: str) -> tuple[VirtualKeyResponse, str] | None:
         """Idempotently set key status to revoked; returns (dto, key_hash) or None if missing."""
         async with self._session_factory() as session, session.begin():

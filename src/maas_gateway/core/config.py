@@ -41,3 +41,14 @@ class Settings(BaseSettings):
         default="config/models.yaml",
         description="Path to initial model registry YAML config",
     )
+
+    auth_cache_ttl_seconds: int = Field(
+        default=60,
+        ge=1,
+        description="In-memory virtual key auth cache TTL in seconds",
+    )
+    auth_cache_max_size: int = Field(
+        default=10000,
+        ge=1,
+        description="Maximum entries in the in-memory virtual key auth cache",
+    )

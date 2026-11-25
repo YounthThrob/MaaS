@@ -229,3 +229,17 @@ class VirtualKeyAuthRecord(BaseModel):
     key_budget: Decimal | None
     status: KeyStatus
     expires_at: datetime | None
+
+
+class AuthContext(BaseModel):
+    """Immutable authenticated caller context shared across data-plane endpoints."""
+
+    model_config = ConfigDict(frozen=True)
+
+    tenant_id: str
+    cost_center_id: str
+    key_id: str
+    allowed_models: tuple[str, ...]
+    max_compliance_level: ComplianceLevel
+    rpm_limit: int | None = None
+    tpm_limit: int | None = None

@@ -2,13 +2,14 @@
 
 from typing import cast
 
+import structlog
 from fastapi import Request
 
 from maas_gateway.core.config import Settings
 from maas_gateway.core.errors import AuthenticationError
 from maas_gateway.core.logging import get_logger
 from maas_gateway.core.security import verify_secret_token
-from maas_gateway.modules.gateway import GatewayService
+from maas_gateway.modules.gateway import AuthContext, GatewayService
 from maas_gateway.modules.registry import RegistryService
 
 _BEARER_PREFIX = "Bearer "
@@ -61,3 +62,22 @@ def get_registry_service(request: Request) -> RegistryService:
 def get_gateway_service(request: Request) -> GatewayService:
     """Return the singleton GatewayService mounted on app.state."""
     return cast(GatewayService, request.app.state.gateway_service)
+
+
+async def authenticate_virtual_key(request: Request) -> AuthContext:
+    """Authenticate data-plane requests via Authorization: Bearer <virtual_key> (GW-02, GW-03)."""
+    auth_header = request.headers.get("authorization")
+    if not auth_header or not auth_header.startswith(_BEARER_PREFIX):
+        raise AuthenticationError("Invalid API key", code="invalid_api_key")
+
+    raw_key = auth_header[len(_BEARER_PREFIX) :].strip()
+    if not raw_key:
+        raise AuthenticationError("Invalid API key", code="invalid_api_key")
+
+    gateway = get_gateway_service(request)
+    auth_ctx = await gateway.authenticate_key(raw_key)
+    structlog.contextvars.bind_contextvars(
+        tenant_id=auth_ctx.tenant_id,
+        key_id=auth_ctx.key_id,
+    )
+    return auth_ctx

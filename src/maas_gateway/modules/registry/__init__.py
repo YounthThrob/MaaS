@@ -12,6 +12,8 @@ from maas_gateway.modules.registry.schemas import (
     ModelRecord,
     ModelResponse,
     ModelUpdateRequest,
+    OpenAIModelListResponse,
+    OpenAIModelObject,
     ProviderType,
 )
 from maas_gateway.modules.registry.service import RegistryService
@@ -27,6 +29,8 @@ __all__ = [
     "ModelRecord",
     "ModelResponse",
     "ModelUpdateRequest",
+    "OpenAIModelListResponse",
+    "OpenAIModelObject",
     "ProviderType",
     "RegistryConfigError",
     "RegistryService",

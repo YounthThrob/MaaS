@@ -42,10 +42,14 @@ def test_settings_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MAAS_ENV", "prod")
     monkeypatch.setenv("MAAS_PORT", "9090")
     monkeypatch.setenv("MAAS_ADMIN_MASTER_TOKEN", "super-secret-token")
+    monkeypatch.setenv("MAAS_AUTH_CACHE_TTL_SECONDS", "120")
+    monkeypatch.setenv("MAAS_AUTH_CACHE_MAX_SIZE", "5000")
 
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
     assert settings.env == "prod"
     assert settings.port == 9090
+    assert settings.auth_cache_ttl_seconds == 120
+    assert settings.auth_cache_max_size == 5000
     assert settings.admin_master_token.get_secret_value() == "super-secret-token"
     assert "super-secret-token" not in repr(settings)
 

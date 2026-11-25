@@ -15,6 +15,8 @@ from maas_gateway.core.logging import get_logger
 from maas_gateway.modules.registry.loader import load_models_config
 from maas_gateway.modules.registry.repository import RegistryRepository
 from maas_gateway.modules.registry.schemas import (
+    ComplianceLevel,
+    HealthStatus,
     ModelCreateRequest,
     ModelListQuery,
     ModelListResponse,
@@ -24,6 +26,12 @@ from maas_gateway.modules.registry.schemas import (
     decode_model_cursor,
     encode_model_cursor,
 )
+
+_COMPLIANCE_RANK: dict[ComplianceLevel, int] = {
+    ComplianceLevel.L1_PUBLIC: 1,
+    ComplianceLevel.L2_INTERNAL: 2,
+    ComplianceLevel.L3_CONFIDENTIAL: 3,
+}
 
 
 class RegistryService:
@@ -77,6 +85,25 @@ class RegistryService:
     def list_models(self) -> tuple[ModelRecord, ...]:
         """Return an immutable tuple of all registered models from the in-memory snapshot."""
         return self._snapshot_list
+
+    def list_accessible_models(
+        self,
+        allowed_models: Sequence[str],
+        max_compliance_level: str,
+    ) -> list[ModelRecord]:
+        """Filter in-memory snapshot by active health, allowed_models, and max compliance level."""
+        if not allowed_models:
+            return []
+        max_rank = _COMPLIANCE_RANK[ComplianceLevel(max_compliance_level)]
+        allow_all = "*" in allowed_models
+        allowed_set = set(allowed_models)
+        return [
+            model
+            for model in self._snapshot_list
+            if model.health_status is HealthStatus.ACTIVE
+            and (allow_all or model.model_id in allowed_set)
+            and _COMPLIANCE_RANK[model.compliance_level] <= max_rank
+        ]
 
     async def create_model(self, payload: ModelCreateRequest) -> ModelRecord:
         """Register a new model and atomically refresh the in-memory snapshot."""
