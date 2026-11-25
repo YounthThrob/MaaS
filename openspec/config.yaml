@@ -5,24 +5,41 @@ context: |
   All artifacts must be written in zh-CN.
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+  项目：企业级 MaaS Gateway（7 模块，OpenAI 兼容网关），需求来源见 PRD.md，工程约束见 AGENTS.md（必须遵守）。
+  Capability ID（specs/ 目录名必须使用以下之一）：
+    model-registry, api-gateway, model-router, prompt-tool-adapter,
+    billing-metering, safety-guardrails, observability-tracing
+  技术栈：Python 3.10+ / FastAPI / httpx / pydantic v2 / SQLAlchemy 2.0 async + Alembic /
+    SQLite(dev) + PostgreSQL(prod) / Redis / structlog / prometheus-client / pytest + respx / uv / ruff / mypy strict
+  核心约束：全异步、SSE 零缓冲且断连取消上游、OpenAI 错误格式、金额用 Decimal、
+    密钥仅存哈希或环境变量引用、日志/Trace 禁止明文 PII 与密钥、Billing/Observability 异步旁路不影响主请求、
+    网关附加开销 P99 < 30ms、多租户查询强制 tenant_id 隔离。
+  分阶段：Phase 1 = registry + gateway + adapter；Phase 2 = router + billing + observability；
+    Phase 3 = safety + PostgreSQL/Redis 生产化 + Docker Compose。
 
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+rules:
+  proposal:
+    - 必须列出关联的 PRD 需求编号（如 GW-02、RTR-03）及所属 Phase
+    - 必须包含 Out of Scope 小节，明确不做的内容，遵守 PRD §1.3 非目标
+    - 涉及新增第三方依赖、对外 API 变更或数据库 Schema 变更时必须显式说明
+  specs:
+    - 需求使用 SHALL/MUST 表述，每条 Requirement 至少一个 Scenario（GIVEN/WHEN/THEN）
+    - Requirement 标题后标注 PRD 编号，如 "Requirement: 虚拟 Key 哈希存储 (GW-02)"
+    - 涉及接口时写明 HTTP 方法、路径、状态码及 OpenAI 格式错误码
+  design:
+    - 说明代码落位（src/maas_gateway 下的模块/文件）并遵守 AGENTS.md 分层依赖规则
+    - 涉及数据表时给出字段、索引及 Alembic 迁移计划；金额字段使用 Numeric(18, 8)
+    - 涉及热路径时说明对 gateway_overhead_ms 的影响及缓存策略
+  tasks:
+    - 每个任务粒度不超过约 2 小时，并按 实现 → 测试 的顺序组织
+    - 每个 Scenario 必须有对应的测试任务，测试名引用 PRD 编号
+    - 最后一项任务固定为：运行 ruff check、ruff format --check、mypy src、pytest 全部通过
+
+operations:
+  apply:
+    guidance:
+      - 实现前先阅读 AGENTS.md 及相关 specs，严格按 tasks.md 顺序执行并逐项勾选
+      - 不得修改与当前 Change 无关的文件，不得删除或弱化已有测试
+  archive:
+    guidance:
+      - 归档前确认所有任务已勾选且质量检查全部通过
