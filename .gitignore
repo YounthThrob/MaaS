@@ -1,0 +1,20 @@
+﻿# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Env
+.env
+.env.*
+!.env.example
+
+# Deps / build
+node_modules/
+dist/
+build/
+__pycache__/
+*.pyc
+.venv/
+*.log
+
