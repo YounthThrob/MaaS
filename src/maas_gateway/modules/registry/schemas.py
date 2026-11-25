@@ -395,3 +395,17 @@ class OpenAIModelListResponse(BaseModel):
 
     object: Literal["list"] = "list"
     data: list[OpenAIModelObject]
+
+
+class ModelHealthCheckResult(BaseModel):
+    """Immutable result payload for a single-model health probe (REG-05, PRD §5.2)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    model_id: str
+    healthy: bool
+    health_status: HealthStatus
+    previous_status: HealthStatus
+    latency_ms: int = Field(ge=0)
+    checked_at: datetime
+    error: str | None = None

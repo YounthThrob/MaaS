@@ -23,7 +23,11 @@ from maas_gateway.modules.gateway import (
     InMemorySlidingWindowRateLimiter,
     VirtualKeyCache,
 )
-from maas_gateway.modules.registry import RegistryService
+from maas_gateway.modules.registry import (
+    HttpUpstreamProber,
+    ModelHealthChecker,
+    RegistryService,
+)
 from maas_gateway.pipeline import ChatPipeline
 
 
@@ -87,6 +91,19 @@ def create_app(
             gateway=gateway_service,
             stream_read_timeout=app_settings.upstream_stream_read_timeout,
         )
+        health_prober = HttpUpstreamProber(
+            http_client,
+            timeout_seconds=app_settings.healthcheck_timeout_seconds,
+        )
+        health_checker = ModelHealthChecker(
+            registry_service,
+            health_prober,
+            app_clock,
+            interval_seconds=app_settings.healthcheck_interval_seconds,
+            failure_threshold=app_settings.healthcheck_failure_threshold,
+            recovery_threshold=app_settings.healthcheck_recovery_threshold,
+            concurrency=app_settings.healthcheck_concurrency,
+        )
         try:
             if app_settings.models_config:
                 await registry_service.sync_from_config(Path(app_settings.models_config))
@@ -98,9 +115,13 @@ def create_app(
             application.state.http_client = http_client
             application.state.adapter_service = adapter_service
             application.state.chat_pipeline = chat_pipeline
+            application.state.health_checker = health_checker
             application.state.started_at = app_clock.now()
+            if app_settings.healthcheck_enabled:
+                health_checker.start()
             yield
         finally:
+            await health_checker.stop()
             await http_client.aclose()
             await engine.dispose()
 

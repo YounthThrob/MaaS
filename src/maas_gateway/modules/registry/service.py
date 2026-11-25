@@ -183,6 +183,32 @@ class RegistryService:
         self._logger.info("registry_model_updated", model_id=model_id)
         return updated
 
+    async def apply_health_status(
+        self,
+        model_id: str,
+        new_status: HealthStatus,
+    ) -> HealthStatus | None:
+        """Apply an automated health_status transition unless model is disabled or deleted."""
+        async with self._write_lock:
+            current = await self._repo.get_by_id(model_id)
+            if current is None:
+                await self._reload_snapshot_locked()
+                return None
+            if current.health_status is HealthStatus.DISABLED:
+                await self._reload_snapshot_locked()
+                return HealthStatus.DISABLED
+            if current.health_status is new_status:
+                return current.health_status
+
+            updated = await self._repo.update_health_status_if_eligible(model_id, new_status)
+            if not updated:
+                refreshed = await self._repo.get_by_id(model_id)
+                await self._reload_snapshot_locked()
+                return refreshed.health_status if refreshed is not None else None
+
+            await self._reload_snapshot_locked()
+            return new_status
+
     async def delete_model(self, model_id: str) -> None:
         """Delete a model and atomically refresh the in-memory snapshot."""
         async with self._write_lock:

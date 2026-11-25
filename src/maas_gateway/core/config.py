@@ -127,3 +127,33 @@ class Settings(BaseSettings):
         default="response_format",
         description="vLLM structured output mode: response_format (v0.6+) or guided_json",
     )
+
+    healthcheck_enabled: bool = Field(
+        default=True,
+        description="Enable background periodic upstream model health checks",
+    )
+    healthcheck_interval_seconds: float = Field(
+        default=30.0,
+        gt=0,
+        description="Interval in seconds between background model health check rounds",
+    )
+    healthcheck_timeout_seconds: float = Field(
+        default=5.0,
+        gt=0,
+        description="Per-request timeout in seconds for upstream health probes",
+    )
+    healthcheck_failure_threshold: int = Field(
+        default=3,
+        ge=1,
+        description="Consecutive probe failures before marking an active model degraded",
+    )
+    healthcheck_recovery_threshold: int = Field(
+        default=1,
+        ge=1,
+        description="Consecutive probe successes before recovering a degraded model to active",
+    )
+    healthcheck_concurrency: int = Field(
+        default=10,
+        ge=1,
+        description="Maximum concurrent upstream health probe requests per round",
+    )

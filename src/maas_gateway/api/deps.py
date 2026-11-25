@@ -10,7 +10,7 @@ from maas_gateway.core.errors import AuthenticationError
 from maas_gateway.core.logging import get_logger
 from maas_gateway.core.security import verify_secret_token
 from maas_gateway.modules.gateway import AuthContext, GatewayService
-from maas_gateway.modules.registry import RegistryService
+from maas_gateway.modules.registry import ModelHealthChecker, RegistryService
 from maas_gateway.pipeline import ChatPipeline
 
 _BEARER_PREFIX = "Bearer "
@@ -58,6 +58,11 @@ def require_admin_api_key(request: Request) -> None:
 def get_registry_service(request: Request) -> RegistryService:
     """Return the singleton RegistryService mounted on app.state."""
     return cast(RegistryService, request.app.state.registry_service)
+
+
+def get_health_checker(request: Request) -> ModelHealthChecker:
+    """Return the singleton ModelHealthChecker mounted on app.state."""
+    return cast(ModelHealthChecker, request.app.state.health_checker)
 
 
 def get_gateway_service(request: Request) -> GatewayService:

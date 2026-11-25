@@ -4,9 +4,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
-from maas_gateway.api.deps import get_registry_service
+from maas_gateway.api.deps import get_health_checker, get_registry_service
 from maas_gateway.modules.registry import (
     ModelCreateRequest,
+    ModelHealthChecker,
+    ModelHealthCheckResult,
     ModelListQuery,
     ModelListResponse,
     ModelResponse,
@@ -65,3 +67,12 @@ async def delete_model(
     """Delete a registered model and hot-reload the in-memory snapshot."""
     await registry.delete_model(model_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{model_id}/healthcheck", response_model=ModelHealthCheckResult)
+async def trigger_model_healthcheck(
+    model_id: str,
+    checker: Annotated[ModelHealthChecker, Depends(get_health_checker)],
+) -> ModelHealthCheckResult:
+    """Trigger an on-demand upstream health probe for a single registered model (REG-05)."""
+    return await checker.check_model(model_id)

@@ -1,5 +1,12 @@
 """Model Registry module public exports (model-registry)."""
 
+from maas_gateway.modules.registry.health import (
+    HttpUpstreamProber,
+    ModelHealthChecker,
+    ModelHealthTracker,
+    ProbeOutcome,
+    UpstreamProber,
+)
 from maas_gateway.modules.registry.loader import RegistryConfigError
 from maas_gateway.modules.registry.schemas import (
     ComplianceLevel,
@@ -7,6 +14,7 @@ from maas_gateway.modules.registry.schemas import (
     HealthStatus,
     ModelCapabilities,
     ModelCreateRequest,
+    ModelHealthCheckResult,
     ModelListQuery,
     ModelListResponse,
     ModelRecord,
@@ -22,8 +30,12 @@ __all__ = [
     "ComplianceLevel",
     "DeploymentType",
     "HealthStatus",
+    "HttpUpstreamProber",
     "ModelCapabilities",
     "ModelCreateRequest",
+    "ModelHealthCheckResult",
+    "ModelHealthChecker",
+    "ModelHealthTracker",
     "ModelListQuery",
     "ModelListResponse",
     "ModelRecord",
@@ -31,7 +43,9 @@ __all__ = [
     "ModelUpdateRequest",
     "OpenAIModelListResponse",
     "OpenAIModelObject",
+    "ProbeOutcome",
     "ProviderType",
     "RegistryConfigError",
     "RegistryService",
+    "UpstreamProber",
 ]

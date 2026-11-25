@@ -3,7 +3,8 @@
 from collections.abc import Sequence
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from maas_gateway.core.clock import Clock
@@ -143,6 +144,27 @@ class RegistryRepository:
             _apply_record_fields(row, record, now)
             await session.flush()
             return _orm_to_record(row)
+
+    async def update_health_status_if_eligible(
+        self,
+        model_id: str,
+        new_status: HealthStatus,
+    ) -> bool:
+        """Conditionally update health_status only when row exists and is not disabled."""
+        now = self._clock.now()
+        async with self._session_factory() as session, session.begin():
+            stmt = (
+                update(ModelRegistryORM)
+                .where(
+                    ModelRegistryORM.model_id == model_id,
+                    ModelRegistryORM.health_status != HealthStatus.DISABLED.value,
+                )
+                .values(health_status=new_status.value, updated_at=now)
+            )
+            result = await session.execute(stmt)
+            if isinstance(result, CursorResult):
+                return (result.rowcount or 0) > 0
+            return False
 
     async def delete(self, model_id: str) -> bool:
         """Physically delete a model record; returns True if deleted, False if missing."""
