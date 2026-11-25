@@ -1,0 +1,52 @@
+# 初始纳管模型声明文件（REG-06）
+# 严禁在此文件中填写任何明文 API Key；上游密钥请通过 api_key_ref 引用环境变量名。
+
+models:
+  - model_id: qwen-14b-private
+    provider: vllm
+    upstream_model: Qwen2.5-14B-Instruct-AWQ
+    api_base: http://127.0.0.1:8000/v1
+    api_key_ref: VLLM_LOCAL_API_KEY
+    context_window: 8192
+    max_output_tokens: 4096
+    capabilities:
+      chat: true
+      streaming: true
+      tool_calling: true
+      json_schema: true
+      vision: false
+      reasoning: false
+    quality_tier: 4
+    baseline_ttft_ms: 350
+    input_price_per_1m: "0.00000000"
+    output_price_per_1m: "0.00000000"
+    currency: CNY
+    deployment_region: cn-xinjiang-private
+    deployment_type: private_gpu
+    compliance_level: L3_CONFIDENTIAL
+    health_status: active
+
+  # 外部云模型示例（取消注释并在 .env 中配置 DEEPSEEK_API_KEY 后启用）
+  # - model_id: deepseek-chat
+  #   provider: deepseek
+  #   upstream_model: deepseek-chat
+  #   api_base: https://api.deepseek.com/v1
+  #   api_key_ref: DEEPSEEK_API_KEY
+  #   context_window: 65536
+  #   max_output_tokens: 8192
+  #   capabilities:
+  #     chat: true
+  #     streaming: true
+  #     tool_calling: true
+  #     json_schema: true
+  #     vision: false
+  #     reasoning: false
+  #   quality_tier: 5
+  #   baseline_ttft_ms: 600
+  #   input_price_per_1m: "1.00000000"
+  #   output_price_per_1m: "2.00000000"
+  #   currency: CNY
+  #   deployment_region: cn-beijing-cloud
+  #   deployment_type: public_api
+  #   compliance_level: L1_PUBLIC
+  #   health_status: active

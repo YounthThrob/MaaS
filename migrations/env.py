@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from maas_gateway.core.config import Settings
 from maas_gateway.core.db import Base, _ensure_sqlite_parent_dir
+from maas_gateway.modules.registry import models as _registry_models  # noqa: F401
 
 config = context.config
 

@@ -1,11 +1,14 @@
 """End-to-end integration tests for add-gateway-bootstrap (PRD §5.1, OBS-01, AGENTS §5.5)."""
 
+import asyncio
 import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from pydantic import BaseModel
 
@@ -14,18 +17,26 @@ from maas_gateway.core.errors import PermissionDeniedError
 from maas_gateway.main import create_app
 
 HEX32_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class _SamplePayload(BaseModel):
     count: int
 
 
-def _build_test_app(tmp_path: Path) -> FastAPI:
+async def _build_test_app(tmp_path: Path) -> FastAPI:
     db_file = tmp_path / "gateway_bootstrap.db"
+    db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
+    alembic_cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    alembic_cfg.set_main_option("sqlalchemy.url", db_url)
+    await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
+
     settings = Settings(
         _env_file=None,  # type: ignore[call-arg]
         env="test",
-        database_url=f"sqlite+aiosqlite:///{db_file.as_posix()}",
+        database_url=db_url,
+        models_config="",
     )
     app = create_app(settings=settings)
 
@@ -47,7 +58,7 @@ def _build_test_app(tmp_path: Path) -> FastAPI:
 @pytest.fixture
 async def client(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
     """Provide an AsyncClient wired to a fresh gateway app with lifespan active."""
-    app = _build_test_app(tmp_path)
+    app = await _build_test_app(tmp_path)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
