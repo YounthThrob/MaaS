@@ -63,6 +63,11 @@ class Settings(BaseSettings):
         gt=0,
         description="Upstream httpx read timeout in seconds",
     )
+    upstream_stream_read_timeout: float = Field(
+        default=120.0,
+        gt=0,
+        description="Upstream httpx per-chunk read timeout for SSE streams in seconds",
+    )
     upstream_write_timeout: float = Field(
         default=10.0,
         gt=0,

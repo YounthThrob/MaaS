@@ -22,6 +22,7 @@ class ChatCompletionRequest(BaseModel):
     model: str = Field(min_length=1)
     messages: list[ChatMessage] = Field(min_length=1)
     stream: bool = False
+    stream_options: dict[str, Any] | None = None  # Any: OpenAI stream_options mapping
 
 
 class ChatChoice(BaseModel):
@@ -66,3 +67,25 @@ class UpstreamRequest(BaseModel):
     url: str
     headers: dict[str, str]
     json_body: dict[str, Any]  # Any: arbitrary JSON-serializable OpenAI parameters
+
+
+class StreamUsageSummary(BaseModel):
+    """Token usage summary emitted at the end of a streaming completion."""
+
+    model_config = ConfigDict(frozen=True)
+
+    prompt_tokens: int = Field(ge=0)
+    completion_tokens: int = Field(ge=0)
+    total_tokens: int = Field(ge=0)
+    is_estimated: bool = False
+
+
+class NormalizedStreamChunk(BaseModel):
+    """Single normalized SSE event ready for zero-buffer downstream emission."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sse_frame: str
+    usage: UsageInfo | None = None
+    delta_chars: int = Field(default=0, ge=0)
+    is_done: bool = False

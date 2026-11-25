@@ -5,6 +5,7 @@ from typing import Any, Protocol
 from maas_gateway.modules.adapters.schemas import (
     ChatCompletionRequest,
     ChatCompletionResponse,
+    NormalizedStreamChunk,
     UpstreamRequest,
 )
 from maas_gateway.modules.registry import ModelRecord
@@ -28,4 +29,12 @@ class ChatAdapter(Protocol):
         model: ModelRecord,
     ) -> ChatCompletionResponse:
         """Normalize an upstream JSON response into OpenAI ChatCompletionResponse."""
+        ...
+
+    def normalize_stream_chunk(
+        self,
+        raw_data: str,
+        model: ModelRecord,
+    ) -> NormalizedStreamChunk:
+        """Normalize a single upstream SSE data payload into a downstream SSE frame."""
         ...

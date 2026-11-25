@@ -1,8 +1,9 @@
-"""Data-plane OpenAI-compatible POST /v1/chat/completions endpoint (PRD §5.1)."""
+"""Data-plane OpenAI-compatible POST /v1/chat/completions endpoint (PRD §5.1, ADP-06)."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import StreamingResponse
 
 from maas_gateway.api.deps import authenticate_virtual_key, get_chat_pipeline
 from maas_gateway.modules.adapters import ChatCompletionRequest, ChatCompletionResponse
@@ -12,14 +13,27 @@ from maas_gateway.pipeline import ChatPipeline
 router = APIRouter(tags=["v1-chat"])
 
 
-@router.post("/chat/completions", response_model=ChatCompletionResponse)
+@router.post("/chat/completions", response_model=None)
 async def create_chat_completion(
     payload: ChatCompletionRequest,
+    http_request: Request,
     response: Response,
     auth: Annotated[AuthContext, Depends(authenticate_virtual_key)],
     pipeline: Annotated[ChatPipeline, Depends(get_chat_pipeline)],
-) -> ChatCompletionResponse:
-    """Proxy a non-streaming OpenAI chat completion request to the target upstream model."""
+) -> ChatCompletionResponse | StreamingResponse:
+    """Proxy a non-streaming or SSE streaming OpenAI chat completion request."""
+    if payload.stream:
+        stream_result = await pipeline.stream_complete(
+            payload,
+            auth,
+            is_disconnected=http_request.is_disconnected,
+        )
+        return StreamingResponse(
+            stream_result.stream,
+            media_type="text/event-stream; charset=utf-8",
+            headers=stream_result.headers,
+        )
+
     result = await pipeline.complete(payload, auth)
     for header_name, header_val in result.headers.items():
         response.headers[header_name] = header_val

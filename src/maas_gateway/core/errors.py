@@ -69,6 +69,10 @@ class MaasError(Exception):
             param=self.param,
         )
 
+    def to_openai_error_payload(self) -> dict[str, dict[str, str | None]]:
+        """Return OpenAI error response payload dict (alias of to_dict)."""
+        return self.to_dict()
+
 
 class InvalidRequestError(MaasError):
     """HTTP 400 invalid request error."""

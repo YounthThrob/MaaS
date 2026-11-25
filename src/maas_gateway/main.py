@@ -62,7 +62,12 @@ def create_app(
             ),
         )
         adapter_service = AdapterService()
-        chat_pipeline = ChatPipeline(registry_service, adapter_service, http_client)
+        chat_pipeline = ChatPipeline(
+            registry_service,
+            adapter_service,
+            http_client,
+            stream_read_timeout=app_settings.upstream_stream_read_timeout,
+        )
         try:
             if app_settings.models_config:
                 await registry_service.sync_from_config(Path(app_settings.models_config))

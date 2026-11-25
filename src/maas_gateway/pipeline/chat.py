@@ -1,6 +1,8 @@
-"""Chat completion request orchestration pipeline (GW-03, ADP-01, PRD §5.1)."""
+"""Chat completion request orchestration pipeline (GW-03, ADP-01, ADP-06, PRD §5.1)."""
 
+import asyncio
 import json
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
 import httpx
@@ -20,6 +22,14 @@ from maas_gateway.modules.adapters import (
     AdapterService,
     ChatCompletionRequest,
     ChatCompletionResponse,
+    StreamUsageSummary,
+    UsageInfo,
+)
+from maas_gateway.modules.adapters.streaming import (
+    encode_sse_error,
+    estimate_prompt_tokens,
+    estimate_tokens_from_char_count,
+    iter_sse_frames,
 )
 from maas_gateway.modules.gateway import AuthContext
 from maas_gateway.modules.registry import DeploymentType, HealthStatus, ModelRecord, RegistryService
@@ -33,6 +43,15 @@ class ChatPipelineResult:
 
     response: ChatCompletionResponse
     headers: dict[str, str]
+
+
+@dataclass(frozen=True)
+class ChatStreamResult:
+    """Streaming chat response handle paired with SSE + X-Maas-* headers."""
+
+    stream: AsyncIterator[str]
+    headers: dict[str, str]
+    close: Callable[[], Awaitable[None]]
 
 
 def _extract_safe_upstream_bad_request_message(resp: httpx.Response) -> str:
@@ -54,6 +73,18 @@ def _extract_safe_upstream_bad_request_message(resp: httpx.Response) -> str:
     return "Upstream rejected the request parameters"
 
 
+def _build_maas_headers(model_id: str) -> dict[str, str]:
+    route_reason = json.dumps(
+        {"strategy": "explicit", "selected": model_id},
+        separators=(",", ":"),
+    )
+    return {
+        "X-Maas-Model-Used": model_id,
+        "X-Maas-Route-Reason": route_reason,
+        "X-Maas-Fallback-Used": "false",
+    }
+
+
 class ChatPipeline:
     """Orchestrates explicit model validation, adapter translation, and async upstream calls."""
 
@@ -62,11 +93,33 @@ class ChatPipeline:
         registry: RegistryService,
         adapters: AdapterService,
         http_client: httpx.AsyncClient,
+        *,
+        stream_read_timeout: float = 120.0,
+        on_stream_complete: Callable[[StreamUsageSummary], None] | None = None,
     ) -> None:
         self._registry = registry
         self._adapters = adapters
         self._http_client = http_client
+        self._stream_read_timeout = stream_read_timeout
+        self._on_stream_complete = on_stream_complete
         self._logger = get_logger("maas_gateway.pipeline.chat")
+
+    def _resolve_and_authorize_model(
+        self,
+        request: ChatCompletionRequest,
+        auth: AuthContext,
+    ) -> ModelRecord:
+        model = self._registry.get_model(request.model)
+        if model is None:
+            raise ModelNotFoundError(f"Model '{request.model}' not found")
+
+        if "*" not in auth.allowed_models and model.model_id not in auth.allowed_models:
+            raise ModelNotAllowedError(f"Model '{model.model_id}' is not allowed for this API key")
+
+        if model.health_status is HealthStatus.DISABLED:
+            raise ModelUnavailableError(f"Model '{model.model_id}' is currently unavailable")
+
+        return model
 
     def _resolve_upstream_api_key(self, model: ModelRecord) -> str | None:
         if not model.api_key_ref:
@@ -83,26 +136,35 @@ class ChatPipeline:
             )
             raise UpstreamError("Upstream service credentials are not configured") from exc
 
+    def _raise_for_upstream_status(self, resp: httpx.Response, model_id: str) -> None:
+        if resp.status_code in {400, 422}:
+            safe_msg = _extract_safe_upstream_bad_request_message(resp)
+            self._logger.warning(
+                "upstream_bad_request",
+                model_id=model_id,
+                status_code=resp.status_code,
+            )
+            raise UpstreamBadRequestError(safe_msg)
+
+        if resp.status_code >= 400:
+            self._logger.warning(
+                "upstream_error_status",
+                model_id=model_id,
+                status_code=resp.status_code,
+            )
+            raise UpstreamError(f"Upstream inference service returned HTTP {resp.status_code}")
+
     async def complete(
         self,
         request: ChatCompletionRequest,
         auth: AuthContext,
     ) -> ChatPipelineResult:
         """Execute non-streaming chat completion for an authenticated virtual key."""
+        model = self._resolve_and_authorize_model(request, auth)
         if request.stream:
             raise StreamingNotSupportedError(
-                "Streaming mode is not supported in this gateway version"
+                "Use stream_complete() for streaming chat completion requests"
             )
-
-        model = self._registry.get_model(request.model)
-        if model is None:
-            raise ModelNotFoundError(f"Model '{request.model}' not found")
-
-        if "*" not in auth.allowed_models and model.model_id not in auth.allowed_models:
-            raise ModelNotAllowedError(f"Model '{model.model_id}' is not allowed for this API key")
-
-        if model.health_status is HealthStatus.DISABLED:
-            raise ModelUnavailableError(f"Model '{model.model_id}' is currently unavailable")
 
         adapter = self._adapters.get_adapter(model.provider.value)
         api_key = self._resolve_upstream_api_key(model)
@@ -126,22 +188,7 @@ class ChatPipeline:
             )
             raise UpstreamError("Upstream inference request failed") from exc
 
-        if resp.status_code in {400, 422}:
-            safe_msg = _extract_safe_upstream_bad_request_message(resp)
-            self._logger.warning(
-                "upstream_bad_request",
-                model_id=model.model_id,
-                status_code=resp.status_code,
-            )
-            raise UpstreamBadRequestError(safe_msg)
-
-        if resp.status_code >= 400:
-            self._logger.warning(
-                "upstream_error_status",
-                model_id=model.model_id,
-                status_code=resp.status_code,
-            )
-            raise UpstreamError(f"Upstream inference service returned HTTP {resp.status_code}")
+        self._raise_for_upstream_status(resp, model.model_id)
 
         try:
             raw_body = resp.json()
@@ -153,13 +200,125 @@ class ChatPipeline:
             raise UpstreamError("Upstream returned unexpected response format")
 
         chat_response = adapter.parse_response(raw_body, model)
-        route_reason = json.dumps(
-            {"strategy": "explicit", "selected": model.model_id},
-            separators=(",", ":"),
+        return ChatPipelineResult(
+            response=chat_response,
+            headers=_build_maas_headers(model.model_id),
         )
+
+    async def stream_complete(
+        self,
+        request: ChatCompletionRequest,
+        auth: AuthContext,
+        *,
+        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+        on_complete: Callable[[StreamUsageSummary], None] | None = None,
+    ) -> ChatStreamResult:
+        """Establish upstream SSE stream first, then yield zero-buffer normalized frames."""
+        model = self._resolve_and_authorize_model(request, auth)
+        if not model.capabilities.streaming:
+            raise StreamingNotSupportedError(f"Model '{model.model_id}' does not support streaming")
+
+        adapter = self._adapters.get_adapter(model.provider.value)
+        api_key = self._resolve_upstream_api_key(model)
+        upstream_req = adapter.build_request(request, model, api_key)
+
+        base_timeout = self._http_client.timeout
+        stream_timeout = httpx.Timeout(
+            connect=base_timeout.connect,
+            read=self._stream_read_timeout,
+            write=base_timeout.write,
+            pool=base_timeout.pool,
+        )
+        httpx_req = self._http_client.build_request(
+            upstream_req.method,
+            upstream_req.url,
+            headers=upstream_req.headers,
+            json=upstream_req.json_body,
+            timeout=stream_timeout,
+        )
+
+        try:
+            upstream_resp = await self._http_client.send(httpx_req, stream=True)
+        except httpx.TimeoutException as exc:
+            self._logger.warning("upstream_stream_connect_timeout", model_id=model.model_id)
+            raise UpstreamTimeoutError("Upstream inference request timed out") from exc
+        except httpx.HTTPError as exc:
+            self._logger.warning(
+                "upstream_stream_connect_error",
+                model_id=model.model_id,
+                exc_type=type(exc).__name__,
+            )
+            raise UpstreamError("Upstream inference request failed") from exc
+
+        if upstream_resp.status_code >= 400:
+            try:
+                await upstream_resp.aread()
+            finally:
+                await upstream_resp.aclose()
+            self._raise_for_upstream_status(upstream_resp, model.model_id)
+
         headers = {
-            "X-Maas-Model-Used": model.model_id,
-            "X-Maas-Route-Reason": route_reason,
-            "X-Maas-Fallback-Used": "false",
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            **_build_maas_headers(model.model_id),
         }
-        return ChatPipelineResult(response=chat_response, headers=headers)
+
+        async def _event_stream() -> AsyncIterator[str]:
+            exact_usage: UsageInfo | None = None
+            delta_chars = 0
+            cancelled = False
+            try:
+                async for raw_data in iter_sse_frames(upstream_resp.aiter_lines()):
+                    if is_disconnected is not None and await is_disconnected():
+                        cancelled = True
+                        break
+                    chunk = adapter.normalize_stream_chunk(raw_data, model)
+                    delta_chars += chunk.delta_chars
+                    if chunk.usage is not None:
+                        exact_usage = chunk.usage
+                    yield chunk.sse_frame
+                    if chunk.is_done:
+                        break
+            except (asyncio.CancelledError, GeneratorExit):
+                cancelled = True
+                raise
+            except httpx.TimeoutException:
+                self._logger.warning("upstream_mid_stream_timeout", model_id=model.model_id)
+                yield encode_sse_error(UpstreamTimeoutError("Upstream inference stream timed out"))
+            except httpx.HTTPError as exc:
+                self._logger.warning(
+                    "upstream_mid_stream_error",
+                    model_id=model.model_id,
+                    exc_type=type(exc).__name__,
+                )
+                yield encode_sse_error(UpstreamError("Upstream inference stream interrupted"))
+            finally:
+                await upstream_resp.aclose()
+                if cancelled:
+                    self._logger.info("stream_cancelled_by_client", model_id=model.model_id)
+                if exact_usage is not None:
+                    summary = StreamUsageSummary(
+                        prompt_tokens=exact_usage.prompt_tokens,
+                        completion_tokens=exact_usage.completion_tokens,
+                        total_tokens=exact_usage.total_tokens,
+                        is_estimated=False,
+                    )
+                else:
+                    prompt_est = estimate_prompt_tokens(request.messages)
+                    completion_est = estimate_tokens_from_char_count(delta_chars)
+                    summary = StreamUsageSummary(
+                        prompt_tokens=prompt_est,
+                        completion_tokens=completion_est,
+                        total_tokens=prompt_est + completion_est,
+                        is_estimated=True,
+                    )
+                if on_complete is not None:
+                    on_complete(summary)
+                if self._on_stream_complete is not None:
+                    self._on_stream_complete(summary)
+
+        return ChatStreamResult(
+            stream=_event_stream(),
+            headers=headers,
+            close=upstream_resp.aclose,
+        )

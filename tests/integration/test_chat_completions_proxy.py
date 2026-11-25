@@ -162,9 +162,13 @@ async def test_prd51_chat_invalid_request_returns_400(
 async def test_prd51_chat_streaming_not_supported_returns_400(
     app_and_client: tuple[FastAPI, httpx.AsyncClient],
 ) -> None:
-    """PRD §5.1: stream=true returns 400 streaming_not_supported without hitting upstream."""
+    """PRD §5.1: stream=true on non-streaming model returns 400 without hitting upstream."""
     _, client = app_and_client
-    await _register_model(client, "qwen-14b-private")
+    await _register_model(
+        client,
+        "qwen-14b-private",
+        capabilities={"chat": True, "streaming": False},
+    )
     headers = await _issue_key(client)
     with respx.mock(assert_all_called=False) as router:
         route = router.post(VLLM_URL).mock(

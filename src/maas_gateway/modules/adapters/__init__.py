@@ -7,6 +7,8 @@ from maas_gateway.modules.adapters.schemas import (
     ChatCompletionRequest,
     ChatCompletionResponse,
     ChatMessage,
+    NormalizedStreamChunk,
+    StreamUsageSummary,
     UpstreamRequest,
     UsageInfo,
 )
@@ -19,7 +21,9 @@ __all__ = [
     "ChatCompletionRequest",
     "ChatCompletionResponse",
     "ChatMessage",
+    "NormalizedStreamChunk",
     "OpenAICompatibleAdapter",
+    "StreamUsageSummary",
     "UpstreamRequest",
     "UsageInfo",
 ]
