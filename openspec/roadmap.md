@@ -2,9 +2,9 @@
 
 > 拆分原则：每个 Change 小而可独立验收，标题采用用户故事格式「**<角色>可以<完成某个目标>，从而<获得某种结果>**」。
 > Change ID 为 kebab-case 动词开头（AGENTS.md §2）。按顺序实施，后一个 Change 可依赖前面已完成的 Change。
-> Phase 1 已创建完整工件；Phase 2/3 仅登记，待 Phase 1 落地后再 `/opsx-propose`，以免设计过早失效。
+> Phase 1（1.1–1.11）已全部实现并归档；Phase 2（2.1–2.10）已创建完整 OpenSpec 工件；Phase 3 仅登记，待 Phase 2 落地后再 `/opsx-propose`。
 
-## Phase 1：最小闭环网关（MVP）
+## Phase 1：最小闭环网关（MVP，已完成归档）
 
 | # | Change ID | 用户故事 | PRD | Capability | 依赖 |
 | :-- | :-- | :-- | :-- | :-- | :-- |
@@ -22,20 +22,22 @@
 
 **Phase 1 DoD**：虚拟 Key 经网关调用 RTX 4090 `qwen-14b`（含流式、Tool Call、JSON Schema）成功；越权与超限流正确拦截；单元 + 集成测试全绿。
 
-## Phase 2：智能路由、计费与基础观测（待创建）
+## Phase 2：智能路由、计费与基础观测（已创建完整工件）
 
-| # | Change ID | 用户故事 | PRD |
-| :-- | :-- | :-- | :-- |
-| 2.1 | `add-compliance-aware-routing` | 业务开发者可以用 `model="auto"` 并声明数据合规等级，从而让机密数据只被路由到满足合规的模型 | RTR-01, RTR-02, RTR-03(硬过滤), RTR-04 |
-| 2.2 | `add-sla-weighted-scoring` | 业务开发者可以通过 `X-Maas-SLA` / `X-Maas-Scene` 声明偏好，从而在成本、延迟、质量间自动获得最优模型 | RTR-03(打分) |
-| 2.3 | `add-upstream-fallback` | 业务开发者可以在首选模型超时或报错时仍拿到结果，从而不感知单个上游的故障 | RTR-03(Fallback) |
-| 2.4 | `add-usage-ledger-metering` | 财务管理员可以获得每次请求的 Token 计量流水，从而按租户和成本中心精确核算成本 | BIL-01, BIL-02 |
-| 2.5 | `add-budget-hard-limit` | 成本中心负责人可以设置预算硬上限，从而在超支时自动阻断后续请求 | BIL-03(硬阈值), GW-05 |
-| 2.6 | `add-budget-alert-webhook` | 成本中心负责人可以在预算达到软阈值时收到告警，从而提前干预避免超支 | BIL-03(软阈值) |
-| 2.7 | `add-billing-query-export` | 财务管理员可以按维度查询并导出账单，从而完成内部结算 | BIL-04 |
-| 2.8 | `add-request-trace-recording` | 运维人员可以按 `trace_id` 查询请求全链路详情，从而快速定位慢请求和故障 | OBS-02, OBS-03 |
-| 2.9 | `add-prometheus-metrics` | 运维人员可以通过 `/metrics` 采集网关指标，从而在 Grafana 中监控 SLA | OBS-04 |
-| 2.10 | `add-reasoning-content-normalization` | 业务开发者可以调用推理模型而只拿到干净的 `content`，从而无需自行处理思考标签 | ADP-05 |
+| # | Change ID | 用户故事 | PRD | Capability | 依赖 |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| 2.1 | `add-compliance-aware-routing` | 业务开发者可以用 `model="auto"` 并声明数据合规等级，从而让机密数据只被路由到满足合规的模型 | RTR-01, RTR-02, RTR-03(硬过滤), RTR-04 | model-router | 1.5, 1.6, 1.11 |
+| 2.2 | `add-sla-weighted-scoring` | 业务开发者可以通过 `X-Maas-SLA` / `X-Maas-Scene` 声明偏好，从而在成本、延迟、质量间自动获得最优模型 | RTR-03(打分), §5.2 `/policies/routing` | model-router | 2.1 |
+| 2.3 | `add-upstream-fallback` | 业务开发者可以在首选模型超时或报错时仍拿到结果，从而不感知单个上游的故障 | RTR-03(Fallback) | model-router | 2.2 |
+| 2.4 | `add-usage-ledger-metering` | 财务管理员可以获得每次请求的 Token 计量流水，从而按租户和成本中心精确核算成本 | BIL-01, BIL-02 | billing-metering | 1.6, 1.7 |
+| 2.5 | `add-budget-hard-limit` | 成本中心负责人可以设置预算硬上限，从而在超支时自动阻断后续请求 | BIL-03(硬阈值), GW-05 | billing-metering, api-gateway | 2.4 |
+| 2.6 | `add-budget-alert-webhook` | 成本中心负责人可以在预算达到软阈值时收到告警，从而提前干预避免超支 | BIL-03(软阈值) | billing-metering | 2.4, 2.5 |
+| 2.7 | `add-billing-query-export` | 财务管理员可以按维度查询并导出账单，从而完成内部结算 | BIL-04, §5.2 `/billing/*` | billing-metering | 2.4 |
+| 2.8 | `add-request-trace-recording` | 运维人员可以按 `trace_id` 查询请求全链路详情，从而快速定位慢请求和故障 | OBS-02, OBS-03, §5.2 `/traces` | observability-tracing | 2.1, 2.3 |
+| 2.9 | `add-prometheus-metrics` | 运维人员可以通过 `/metrics` 采集网关指标，从而在 Grafana 中监控 SLA | OBS-04, §5.1 `/metrics` | observability-tracing | 2.8 |
+| 2.10 | `add-reasoning-content-normalization` | 业务开发者可以调用推理模型而只拿到干净的 `content`，从而无需自行处理思考标签 | ADP-05 | prompt-tool-adapter | 1.6, 1.7 |
+
+**Phase 2 DoD**：配置 2 个以上模型验证按合规/SLA 自动选型与故障 Fallback；验证 Token 落账、预算超额 `402` 与 Webhook 告警；`/metrics`、Trace 查询与推理模型 `<think>` 标准化均通过单元与集成测试。
 
 ## Phase 3：企业安全护栏与生产加固（待创建）
 
@@ -67,3 +69,14 @@
 9. **限流（1.8）**：`RateLimiter` 协议 + 进程内滑动窗口实现（Redis 实现留给 3.6）；在鉴权后、调用上游前检查 RPM 与预估 TPM，请求完成后按实际 usage 记账。
 10. **Adapter 扩展（1.9 / 1.10）**：只在 `modules/adapters/` 内扩展，不改动管道对外行为；能力不支持时返回 400 `invalid_request_error`（code 分别为 `tools_not_supported` / `response_format_not_supported`）。
 11. **健康检查（1.11）**：lifespan 启动后台任务周期探测；状态变化写库并刷新注册表快照。
+
+---
+
+## Phase 2 跨 Change 共享设计约定
+
+> 各 Change 的 `design.md` MUST 与以下约定保持一致，避免接口冲突。
+
+1. **智能路由（2.1–2.3）**：`modules/router/` 仅依赖 `RegistryService` 只读快照；`2.1` 定义 `RouteIntent`、`RouteDecision`、`RouteReason` 与 `CandidateScorer` 协议；`2.2` 以 `WeightedCandidateScorer` + `LatencyTracker` 替换默认排序器并暴露 `/admin/v1/policies/routing`；`2.3` 在 `ChatPipeline` 中遍历 `RouteDecision.candidates` 执行同合规等级 Fallback（流式仅建连前切换）。
+2. **计费与预算（2.4–2.7）**：金额一律 `Decimal`（DB `Numeric(18, 8)`，默认 `CNY`）；主键前缀 `led_`（`usage_ledger`）与 `alt_`（`budget_alerts`）；迁移序号依次为 `0003`（`usage_ledger`）、`0004`（`virtual_keys` 预算列）、`0005`（`budget_alerts`）；落账与 Webhook 告警均走 `BillingService` 异步旁路队列，异常绝不影响主请求。
+3. **可观测性（2.8–2.9）**：迁移 `0006` 创建 `request_traces`（默认不落盘明文 Prompt/Completion 正文）；`ObservabilityService` 异步旁路落盘并预留 `TraceExporter` 协议；`MaasMetrics` 使用独立 `CollectorRegistry` 暴露 PRD `OBS-04` 6 个低基数指标至 `GET /metrics`。
+4. **推理内容标准化（2.10）**：只在 `modules/adapters/` 内通过 `MAAS_ADAPTER_REASONING_MODE`（`separate | strip | passthrough`）扩展，不破坏既有 OpenAI 兼容契约。
