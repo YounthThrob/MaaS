@@ -1,0 +1,43 @@
+"""Application configuration loaded via environment variables."""
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """MaaS Gateway runtime settings (all env vars prefixed with MAAS_)."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="MAAS_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    env: str = Field(default="dev", description="Runtime environment: dev | test | prod")
+    host: str = Field(default="0.0.0.0", description="Bind host")  # noqa: S104
+    port: int = Field(default=8080, ge=1, le=65535, description="Bind port")
+    log_level: str = Field(default="INFO", description="Logging level")
+
+    database_url: str = Field(
+        default="sqlite+aiosqlite:///./data/maas.db",
+        description="Async SQLAlchemy database URL",
+    )
+    redis_url: str = Field(
+        default="",
+        description="Redis URL; empty falls back to in-memory implementation",
+    )
+
+    admin_master_token: SecretStr = Field(
+        default=SecretStr("change-me"),
+        description="Master bearer token for /admin/v1 endpoints",
+    )
+    key_hash_salt: SecretStr = Field(
+        default=SecretStr("change-me"),
+        description="Salt for hashing virtual API keys",
+    )
+
+    models_config: str = Field(
+        default="config/models.yaml",
+        description="Path to initial model registry YAML config",
+    )
