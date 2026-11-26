@@ -1,6 +1,7 @@
 """Chat completion request orchestration pipeline (GW-03, ADP-01, ADP-06, PRD §5.1)."""
 
 import asyncio
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
@@ -203,6 +204,7 @@ class ChatPipeline:
             api_key = self._resolve_upstream_api_key(model)
             upstream_req = adapter.build_request(request, model, api_key, context=adapter_ctx)
 
+            upstream_start = time.perf_counter()
             try:
                 resp = await self._http_client.request(
                     upstream_req.method,
@@ -222,6 +224,7 @@ class ChatPipeline:
                 raise UpstreamError("Upstream inference request failed") from exc
 
             self._raise_for_upstream_status(resp, model.model_id)
+            self._router.record_ttft(model.model_id, (time.perf_counter() - upstream_start) * 1000)
 
             try:
                 raw_body = resp.json()
@@ -304,6 +307,7 @@ class ChatPipeline:
                 timeout=stream_timeout,
             )
 
+            upstream_start = time.perf_counter()
             try:
                 upstream_resp = await self._http_client.send(httpx_req, stream=True)
             except httpx.TimeoutException as exc:
@@ -338,12 +342,19 @@ class ChatPipeline:
             exact_usage: UsageInfo | None = None
             delta_chars = 0
             cancelled = False
+            ttft_recorded = False
             try:
                 async for raw_data in iter_sse_frames(upstream_resp.aiter_lines()):
                     if is_disconnected is not None and await is_disconnected():
                         cancelled = True
                         break
                     chunk = adapter.normalize_stream_chunk(raw_data, model)
+                    if not ttft_recorded and not chunk.is_done:
+                        ttft_recorded = True
+                        self._router.record_ttft(
+                            model.model_id,
+                            (time.perf_counter() - upstream_start) * 1000,
+                        )
                     delta_chars += chunk.delta_chars
                     if chunk.usage is not None:
                         exact_usage = chunk.usage

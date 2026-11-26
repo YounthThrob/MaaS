@@ -19,13 +19,18 @@ from maas_gateway.modules.registry import (
     RegistryService,
 )
 from maas_gateway.modules.router.filters import COMPLIANCE_RANK, filter_candidates
+from maas_gateway.modules.router.latency import LatencyTracker
 from maas_gateway.modules.router.schemas import (
     PolicyGroupConfig,
     RouteDecision,
     RouteIntent,
     RouteReason,
 )
-from maas_gateway.modules.router.scorer import CandidateScorer, DefaultCandidateScorer
+from maas_gateway.modules.router.scorer import (
+    CandidateScorer,
+    RoutingPolicyConfig,
+    WeightedCandidateScorer,
+)
 
 AUTO_MODEL_NAME = "auto"
 
@@ -45,9 +50,18 @@ class RouterService:
         *,
         policy_groups: Mapping[str, PolicyGroupConfig | dict[str, Any]] | None = None,
         scorer: CandidateScorer | None = None,
+        latency_tracker: LatencyTracker | None = None,
     ) -> None:
         self._registry = registry
-        self._scorer: CandidateScorer = scorer or DefaultCandidateScorer()
+        self._latency_tracker = latency_tracker or LatencyTracker()
+        self._weighted_scorer: WeightedCandidateScorer | None = (
+            None
+            if scorer is not None
+            else WeightedCandidateScorer(latency_tracker=self._latency_tracker)
+        )
+        self._scorer: CandidateScorer = (
+            scorer if scorer is not None else self._weighted_scorer  # type: ignore[assignment]
+        )
         self._policy_groups: dict[str, PolicyGroupConfig] = {}
         if policy_groups:
             for name, raw in policy_groups.items():
@@ -56,6 +70,29 @@ class RouterService:
                     if isinstance(raw, PolicyGroupConfig)
                     else PolicyGroupConfig.model_validate(raw)
                 )
+
+    def record_ttft(self, model_id: str, ttft_ms: float) -> float:
+        """Feed back observed TTFT (ms) into the in-memory EWMA latency tracker."""
+        return self._latency_tracker.record(model_id, ttft_ms)
+
+    def get_routing_policy(self) -> RoutingPolicyConfig:
+        """Return the active SLA weights and virtual policy group configuration."""
+        sla_weights = (
+            self._weighted_scorer.get_sla_weights()
+            if self._weighted_scorer is not None
+            else RoutingPolicyConfig().sla_weights
+        )
+        return RoutingPolicyConfig(
+            sla_weights=sla_weights,
+            policy_groups=dict(self._policy_groups),
+        )
+
+    def update_routing_policy(self, policy: RoutingPolicyConfig) -> RoutingPolicyConfig:
+        """Hot-reload SLA weights and virtual policy groups in memory."""
+        if self._weighted_scorer is not None:
+            self._weighted_scorer.update_sla_weights(policy.sla_weights)
+        self._policy_groups = dict(policy.policy_groups)
+        return self.get_routing_policy()
 
     def _route_explicit(
         self,
@@ -132,10 +169,19 @@ class RouterService:
                 f"(compliance={effective_compliance.value})"
             )
 
-        ranked: list[ModelRecord] = self._scorer.rank(
-            filter_result.candidates,
-            intent=effective_intent,
-        )
+        selected_score: float | None = None
+        if isinstance(self._scorer, WeightedCandidateScorer):
+            scored = self._scorer.rank_with_scores(
+                filter_result.candidates,
+                intent=effective_intent,
+            )
+            ranked: list[ModelRecord] = [item.model for item in scored]
+            selected_score = scored[0].score
+        else:
+            ranked = self._scorer.rank(
+                filter_result.candidates,
+                intent=effective_intent,
+            )
         selected = ranked[0]
         strategy = AUTO_MODEL_NAME if policy_group is None else f"policy:{request.model}"
         reason = RouteReason(
@@ -147,6 +193,7 @@ class RouterService:
             candidates=len(ranked),
             filtered_out=filter_result.filtered_out,
             fallback_chain=[m.model_id for m in ranked],
+            score=selected_score,
         )
         return RouteDecision(
             selected_model=selected,
