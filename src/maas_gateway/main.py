@@ -32,6 +32,7 @@ from maas_gateway.modules.registry import (
     RegistryService,
 )
 from maas_gateway.modules.router import RouterService
+from maas_gateway.modules.safety import SafetyService
 from maas_gateway.pipeline import ChatPipeline
 
 
@@ -115,6 +116,7 @@ def create_app(
             policy_groups=app_settings.router_policy_groups,
             explicit_fallback_enabled=app_settings.router_explicit_fallback_enabled,
         )
+        safety_service = SafetyService()
         chat_pipeline = ChatPipeline(
             registry_service,
             adapter_service,
@@ -123,6 +125,7 @@ def create_app(
             gateway=gateway_service,
             billing=billing_service,
             observability=observability_service,
+            safety=safety_service,
             stream_read_timeout=app_settings.upstream_stream_read_timeout,
             max_fallback_retries=app_settings.router_max_fallback_retries,
         )
@@ -150,6 +153,7 @@ def create_app(
             application.state.http_client = http_client
             application.state.adapter_service = adapter_service
             application.state.router_service = router_service
+            application.state.safety_service = safety_service
             application.state.billing_service = billing_service
             application.state.observability_service = observability_service
             application.state.chat_pipeline = chat_pipeline

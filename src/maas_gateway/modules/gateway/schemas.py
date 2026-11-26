@@ -233,6 +233,7 @@ class VirtualKeyAuthRecord(BaseModel):
     cost_center_monthly_budget: Decimal | None = None
     cost_center_limit_action: str = "hard_limit"
     cost_center_alert_thresholds: tuple[int, ...] = (80, 95)
+    safety_policy: dict[str, Any] = Field(default_factory=dict)  # Any: tenant JSON safety policy
     status: KeyStatus
     expires_at: datetime | None
 
@@ -254,3 +255,4 @@ class AuthContext(BaseModel):
     cost_center_monthly_budget: Decimal | None = None
     cost_center_limit_action: str = "hard_limit"
     cost_center_alert_thresholds: tuple[int, ...] = (80, 95)
+    safety_policy: dict[str, Any] = Field(default_factory=dict)  # Any: tenant JSON safety policy

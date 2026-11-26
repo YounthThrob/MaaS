@@ -77,6 +77,7 @@ def _key_to_auth_record(
     row: VirtualKeyORM,
     *,
     cost_center: CostCenterORM | None = None,
+    safety_policy: dict[str, Any] | None = None,
 ) -> VirtualKeyAuthRecord:
     return VirtualKeyAuthRecord(
         id=row.id,
@@ -98,6 +99,7 @@ def _key_to_auth_record(
             if cost_center is not None
             else (80, 95)
         ),
+        safety_policy=dict(safety_policy) if safety_policy else {},
         status=KeyStatus(row.status),
         expires_at=_ensure_utc_optional(row.expires_at),
     )
@@ -138,6 +140,20 @@ class GatewayRepository:
         async with self._session_factory() as session:
             row = await session.get(TenantORM, tenant_id)
             return _tenant_to_dto(row) if row is not None else None
+
+    async def update_tenant_safety_policy(
+        self,
+        tenant_id: str,
+        safety_policy: dict[str, Any],  # Any: extensible JSON policy
+    ) -> TenantResponse | None:
+        """Update and return a tenant's safety_policy JSON column."""
+        async with self._session_factory() as session, session.begin():
+            row = await session.get(TenantORM, tenant_id)
+            if row is None:
+                return None
+            row.safety_policy = dict(safety_policy)
+            await session.flush()
+            return _tenant_to_dto(row)
 
     async def list_tenants(
         self,
@@ -308,7 +324,7 @@ class GatewayRepository:
         """Fetch a key record joined with tenant status, cost center budget, and stored hash."""
         async with self._session_factory() as session:
             stmt = (
-                select(VirtualKeyORM, TenantORM.status, CostCenterORM)
+                select(VirtualKeyORM, TenantORM.status, TenantORM.safety_policy, CostCenterORM)
                 .join(TenantORM, VirtualKeyORM.tenant_id == TenantORM.id)
                 .join(CostCenterORM, VirtualKeyORM.cost_center_id == CostCenterORM.id)
                 .where(VirtualKeyORM.key_hash == key_hash)
@@ -316,9 +332,13 @@ class GatewayRepository:
             result = (await session.execute(stmt)).one_or_none()
             if result is None:
                 return None
-            key_row, tenant_status, cost_center_row = result
+            key_row, tenant_status, tenant_safety_policy, cost_center_row = result
             return (
-                _key_to_auth_record(key_row, cost_center=cost_center_row),
+                _key_to_auth_record(
+                    key_row,
+                    cost_center=cost_center_row,
+                    safety_policy=tenant_safety_policy,
+                ),
                 TenantStatus(tenant_status),
                 key_row.key_hash,
             )

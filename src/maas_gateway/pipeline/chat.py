@@ -1,6 +1,7 @@
 """Chat completion request orchestration pipeline (GW-03, ADP-01, ADP-06, PRD §5.1)."""
 
 import asyncio
+import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ import httpx
 
 from maas_gateway.core.errors import (
     MaasError,
+    SafetyViolationError,
     StreamingNotSupportedError,
     UpstreamBadRequestError,
     UpstreamError,
@@ -51,6 +53,13 @@ from maas_gateway.modules.router import (
     RouteReason,
     RouterService,
     parse_route_intent,
+)
+from maas_gateway.modules.safety import (
+    SafetyContext,
+    SafetyEvent,
+    SafetyPolicy,
+    SafetyService,
+    restore_sse_frame_pii,
 )
 
 _MAX_UPSTREAM_MSG_LEN = 500
@@ -145,6 +154,7 @@ class ChatPipeline:
         gateway: GatewayService | None = None,
         billing: BillingService | None = None,
         observability: ObservabilityService | None = None,
+        safety: SafetyService | None = None,
         stream_read_timeout: float = 120.0,
         max_fallback_retries: int = 2,
         on_stream_complete: Callable[[StreamUsageSummary], None] | None = None,
@@ -156,10 +166,49 @@ class ChatPipeline:
         self._gateway = gateway
         self._billing = billing
         self._observability = observability
+        self._safety = safety
         self._stream_read_timeout = stream_read_timeout
         self._max_fallback_retries = max(0, max_fallback_retries)
         self._on_stream_complete = on_stream_complete
         self._logger = get_logger("maas_gateway.pipeline.chat")
+
+    async def _run_pre_call_safety(
+        self,
+        request: ChatCompletionRequest,
+        auth: AuthContext,
+        *,
+        trace_id: str,
+        req_start: float,
+    ) -> tuple[ChatCompletionRequest, SafetyPolicy, SafetyContext, list[SafetyEvent]]:
+        if self._safety is None:
+            return request, SafetyPolicy(), SafetyContext(), []
+        policy = self._safety.parse_policy(auth.safety_policy)
+        pre_res = await self._safety.run_pre_call(request.messages, policy)
+        events = list(pre_res.events)
+        if pre_res.blocked:
+            elapsed_ms = round((time.perf_counter() - req_start) * 1000, 3)
+            if self._observability is not None:
+                self._observability.enqueue_trace(
+                    RequestTraceInput(
+                        trace_id=trace_id,
+                        tenant_id=auth.tenant_id,
+                        key_id=auth.key_id,
+                        requested_model=request.model,
+                        selected_model=None,
+                        safety_events=[e.model_dump(mode="json") for e in events],
+                        gateway_overhead_ms=elapsed_ms,
+                        total_latency_ms=elapsed_ms,
+                        status_code=400,
+                        error_type="safety_policy_violation",
+                    )
+                )
+            raise SafetyViolationError(pre_res.block_reason or "Request blocked by safety policy")
+        effective_request = (
+            request.model_copy(update={"messages": pre_res.messages})
+            if pre_res.messages is not request.messages
+            else request
+        )
+        return effective_request, policy, pre_res.context, events
 
     def _route_request(
         self,
@@ -238,11 +287,17 @@ class ChatPipeline:
         """Execute non-streaming chat completion for an authenticated virtual key."""
         req_start = time.perf_counter()
         resolved_trace_id = trace_id or uuid4().hex
-        decision = self._route_request(request, auth, scene=scene, route_intent=route_intent)
         if request.stream:
             raise StreamingNotSupportedError(
                 "Use stream_complete() for streaming chat completion requests"
             )
+        request, safety_policy, safety_context, safety_events = await self._run_pre_call_safety(
+            request,
+            auth,
+            trace_id=resolved_trace_id,
+            req_start=req_start,
+        )
+        decision = self._route_request(request, auth, scene=scene, route_intent=route_intent)
         if self._billing is not None:
             await self._billing.check_budget(auth)
 
@@ -356,6 +411,16 @@ class ChatPipeline:
                     context=adapter_ctx,
                     request=request,
                 )
+                if self._safety is not None:
+                    for choice in chat_response.choices:
+                        if isinstance(choice.message.content, str):
+                            post_res = await self._safety.run_post_call(
+                                choice.message.content,
+                                safety_policy,
+                                safety_context,
+                            )
+                            safety_events.extend(post_res.events)
+                            choice.message.content = post_res.text
                 selected_model = candidate
                 break
 
@@ -377,6 +442,7 @@ class ChatPipeline:
                         route_reason=decision.reason.model_dump(exclude_none=True),
                         fallback_used=len(attempts) > 0,
                         fallback_attempts=[a.model_dump() for a in attempts],
+                        safety_events=[e.model_dump(mode="json") for e in safety_events],
                         gateway_overhead_ms=gateway_overhead_ms,
                         total_latency_ms=round((time.perf_counter() - req_start) * 1000, 3),
                         status_code=status_code,
@@ -440,6 +506,7 @@ class ChatPipeline:
                     route_reason=final_decision.reason.model_dump(exclude_none=True),
                     fallback_used=fallback_used,
                     fallback_attempts=[a.model_dump() for a in attempts],
+                    safety_events=[e.model_dump(mode="json") for e in safety_events],
                     gateway_overhead_ms=gateway_overhead_ms,
                     ttft_ms=llm_elapsed_ms,
                     tpot_ms=compute_tpot_ms(
@@ -474,6 +541,12 @@ class ChatPipeline:
         """Establish upstream SSE stream first, then yield zero-buffer normalized frames."""
         req_start = time.perf_counter()
         resolved_trace_id = trace_id or uuid4().hex
+        request, _safety_policy, safety_context, safety_events = await self._run_pre_call_safety(
+            request,
+            auth,
+            trace_id=resolved_trace_id,
+            req_start=req_start,
+        )
         decision = self._route_request(request, auth, scene=scene, route_intent=route_intent)
         model = decision.selected_model
         if not model.capabilities.streaming:
@@ -617,6 +690,11 @@ class ChatPipeline:
             stream_error_type: str | None = None
             stream_status_code = 200
             reasoning_parser = self._adapters.create_reasoning_stream_parser()
+            pii_restorer = (
+                self._safety.create_stream_restorer(safety_context)
+                if self._safety is not None
+                else None
+            )
             try:
                 async for raw_data in iter_sse_frames(upstream_resp.aiter_lines()):
                     if is_disconnected is not None and await is_disconnected():
@@ -633,9 +711,39 @@ class ChatPipeline:
                     delta_chars += chunk.delta_chars
                     if chunk.usage is not None:
                         exact_usage = chunk.usage
-                    yield chunk.sse_frame
-                    if chunk.is_done:
-                        break
+                    if pii_restorer is not None and pii_restorer.active:
+                        if chunk.is_done:
+                            remaining = pii_restorer.flush()
+                            if remaining:
+                                flush_payload = {
+                                    "id": f"chatcmpl-{resolved_trace_id[:16]}",
+                                    "object": "chat.completion.chunk",
+                                    "created": int(time.time()),
+                                    "model": model.model_id,
+                                    "choices": [
+                                        {
+                                            "index": 0,
+                                            "delta": {"content": remaining},
+                                            "finish_reason": None,
+                                        }
+                                    ],
+                                }
+                                yield (
+                                    "data: "
+                                    + json.dumps(
+                                        flush_payload,
+                                        ensure_ascii=False,
+                                        separators=(",", ":"),
+                                    )
+                                    + "\n\n"
+                                )
+                            yield chunk.sse_frame
+                            break
+                        yield restore_sse_frame_pii(chunk.sse_frame, pii_restorer)
+                    else:
+                        yield chunk.sse_frame
+                        if chunk.is_done:
+                            break
             except (asyncio.CancelledError, GeneratorExit):
                 cancelled = True
                 raise
@@ -710,6 +818,7 @@ class ChatPipeline:
                             route_reason=final_decision.reason.model_dump(exclude_none=True),
                             fallback_used=fallback_used,
                             fallback_attempts=[a.model_dump() for a in attempts],
+                            safety_events=[e.model_dump(mode="json") for e in safety_events],
                             gateway_overhead_ms=gateway_overhead_ms,
                             ttft_ms=eff_ttft,
                             tpot_ms=compute_tpot_ms(

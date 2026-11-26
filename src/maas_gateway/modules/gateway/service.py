@@ -115,6 +115,27 @@ class GatewayService:
         )
         return TenantListResponse(data=items, next_cursor=next_cursor, has_more=has_more)
 
+    async def get_tenant_safety_policy(self, tenant_id: str) -> dict[str, Any]:
+        """Return a tenant's raw safety_policy JSON dict, raising 404 if tenant does not exist."""
+        tenant = await self._repo.get_tenant(tenant_id)
+        if tenant is None:
+            raise NotFoundError(f"Tenant '{tenant_id}' not found", code="tenant_not_found")
+        return dict(tenant.safety_policy)
+
+    async def update_tenant_safety_policy(
+        self,
+        tenant_id: str,
+        safety_policy: dict[str, Any],  # Any: validated SafetyPolicy JSON dict
+    ) -> dict[str, Any]:
+        """Persist a tenant's safety_policy and invalidate cached keys for that tenant."""
+        updated = await self._repo.update_tenant_safety_policy(tenant_id, safety_policy)
+        if updated is None:
+            raise NotFoundError(f"Tenant '{tenant_id}' not found", code="tenant_not_found")
+        if self._auth_cache is not None:
+            self._auth_cache.invalidate_by_tenant_id(tenant_id)
+        self._logger.info("tenant_safety_policy_updated", tenant_id=tenant_id)
+        return dict(updated.safety_policy)
+
     async def create_cost_center(self, payload: CostCenterCreateRequest) -> CostCenterResponse:
         """Create a cost center after verifying its parent tenant exists."""
         tenant = await self._repo.get_tenant(payload.tenant_id)
@@ -339,6 +360,7 @@ class GatewayService:
             cost_center_monthly_budget=record.cost_center_monthly_budget,
             cost_center_limit_action=record.cost_center_limit_action,
             cost_center_alert_thresholds=record.cost_center_alert_thresholds,
+            safety_policy=record.safety_policy,
         )
         if self._auth_cache is not None:
             self._auth_cache.put(key_hash, auth_ctx, record.expires_at)

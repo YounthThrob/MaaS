@@ -74,6 +74,12 @@ class ObservabilityService:
                     model=model_label,
                     error_type=trace_input.error_type or f"http_{trace_input.status_code}",
                 )
+            for safety_event in trace_input.safety_events:
+                if safety_event.get("action") == "block":
+                    self._metrics.record_safety_block(
+                        tenant=trace_input.tenant_id,
+                        rule_type=str(safety_event.get("rule_type", "safety_blocked")),
+                    )
         try:
             record = RequestTraceRecord(
                 **trace_input.model_dump(),

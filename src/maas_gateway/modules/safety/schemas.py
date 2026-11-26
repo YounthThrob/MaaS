@@ -1,0 +1,60 @@
+"""Pydantic v2 DTOs and enums for the Safety Layer (SAF-01~05)."""
+
+from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class PiiAction(str, Enum):
+    """Action applied when PII is detected in request messages (SAF-02)."""
+
+    DISABLED = "disabled"
+    MASK = "mask"
+    PSEUDONYMIZE = "pseudonymize"
+    BLOCK = "block"
+
+
+class PiiType(str, Enum):
+    """Supported Chinese and general PII entity categories (SAF-02)."""
+
+    PHONE = "phone"
+    ID_CARD = "id_card"
+    BANK_CARD = "bank_card"
+    EMAIL = "email"
+    IPV4 = "ipv4"
+
+
+class SafetyStage(str, Enum):
+    """Pipeline stage where a safety check executes (SAF-01)."""
+
+    PRE_CALL = "pre_call"
+    POST_CALL = "post_call"
+
+
+class SafetyPolicy(BaseModel):
+    """Per-tenant safety guardrails configuration persisted in tenants.safety_policy."""
+
+    model_config = ConfigDict(extra="allow")
+
+    pii_action: PiiAction = PiiAction.DISABLED
+    pii_types: list[PiiType] = Field(
+        default_factory=lambda: [
+            PiiType.PHONE,
+            PiiType.ID_CARD,
+            PiiType.BANK_CARD,
+            PiiType.EMAIL,
+            PiiType.IPV4,
+        ]
+    )
+
+
+class SafetyEvent(BaseModel):
+    """Structured audit event emitted by safety checkers (never contains plaintext PII)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    rule_type: str
+    stage: SafetyStage
+    action: str
+    details: dict[str, Any] = Field(default_factory=dict)  # Any: safe aggregate metadata

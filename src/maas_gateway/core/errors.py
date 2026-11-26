@@ -255,6 +255,12 @@ class UpstreamBadRequestError(InvalidRequestError):
     code = "upstream_bad_request"
 
 
+class SafetyViolationError(InvalidRequestError):
+    """HTTP 400 request or response blocked by safety guardrails (SAF-01~05)."""
+
+    code = "safety_policy_violation"
+
+
 def _build_error_headers(
     request: Request,
     extra_headers: Mapping[str, str] | None = None,
