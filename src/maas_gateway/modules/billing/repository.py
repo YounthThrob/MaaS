@@ -3,11 +3,12 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from maas_gateway.modules.billing.models import UsageLedgerORM
-from maas_gateway.modules.billing.schemas import COST_QUANT, UsageLedgerEntry
+from maas_gateway.modules.billing.models import BudgetAlertORM, UsageLedgerORM
+from maas_gateway.modules.billing.schemas import COST_QUANT, BudgetAlertEntry, UsageLedgerEntry
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -114,3 +115,54 @@ class BillingRepository:
             )
             raw = (await session.execute(stmt)).scalar_one()
             return _to_decimal(raw)
+
+    async def try_insert_alert(self, entry: BudgetAlertEntry) -> bool:
+        """Atomically insert a deduplicated alert record; returns False on unique conflict."""
+        try:
+            async with self._session_factory() as session, session.begin():
+                row = BudgetAlertORM(
+                    id=entry.id,
+                    cost_center_id=entry.cost_center_id,
+                    billing_period=entry.billing_period,
+                    threshold_pct=entry.threshold_pct,
+                    spend_snapshot=entry.spend_snapshot,
+                    delivery_status=entry.delivery_status,
+                    sent_at=entry.sent_at,
+                )
+                session.add(row)
+                await session.flush()
+            return True
+        except IntegrityError:
+            return False
+
+    async def update_alert_status(self, alert_id: str, delivery_status: str) -> None:
+        """Update delivery_status for a persisted budget alert."""
+        async with self._session_factory() as session, session.begin():
+            stmt = (
+                update(BudgetAlertORM)
+                .where(BudgetAlertORM.id == alert_id)
+                .values(delivery_status=delivery_status)
+            )
+            await session.execute(stmt)
+
+    async def list_alerts_for_cost_center(self, cost_center_id: str) -> list[BudgetAlertEntry]:
+        """List persisted budget alert records for a cost center ordered by threshold."""
+        async with self._session_factory() as session:
+            stmt = (
+                select(BudgetAlertORM)
+                .where(BudgetAlertORM.cost_center_id == cost_center_id)
+                .order_by(BudgetAlertORM.billing_period.asc(), BudgetAlertORM.threshold_pct.asc())
+            )
+            rows = (await session.execute(stmt)).scalars().all()
+            return [
+                BudgetAlertEntry(
+                    id=row.id,
+                    cost_center_id=row.cost_center_id,
+                    billing_period=row.billing_period,
+                    threshold_pct=row.threshold_pct,
+                    spend_snapshot=_to_decimal(row.spend_snapshot),
+                    delivery_status=row.delivery_status,
+                    sent_at=_ensure_utc(row.sent_at),
+                )
+                for row in rows
+            ]

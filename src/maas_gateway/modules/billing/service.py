@@ -2,6 +2,8 @@
 
 import asyncio
 import contextlib
+from collections.abc import Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from uuid import uuid4
 
@@ -10,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from maas_gateway.core.clock import Clock
 from maas_gateway.core.errors import BudgetExceededError
 from maas_gateway.core.logging import get_logger
+from maas_gateway.modules.billing.alerts import BudgetAlertNotifier, BudgetAlertPayload
 from maas_gateway.modules.billing.budget import (
     BudgetTracker,
     billing_period_for,
@@ -17,6 +20,8 @@ from maas_gateway.modules.billing.budget import (
 )
 from maas_gateway.modules.billing.repository import BillingRepository
 from maas_gateway.modules.billing.schemas import (
+    COST_QUANT,
+    BudgetAlertEntry,
     UsageLedgerEntry,
     UsageRecordInput,
     calculate_token_cost,
@@ -24,6 +29,14 @@ from maas_gateway.modules.billing.schemas import (
 from maas_gateway.modules.gateway import AuthContext
 
 _DEFAULT_QUEUE_SIZE = 10000
+_DEFAULT_ALERT_THRESHOLDS: tuple[int, ...] = (80, 95, 100)
+
+
+@dataclass(frozen=True)
+class _QueuedBillingEvent:
+    entry: UsageLedgerEntry
+    cost_center_monthly_budget: Decimal | None = None
+    cost_center_alert_thresholds: tuple[int, ...] = ()
 
 
 class BillingService:
@@ -35,11 +48,21 @@ class BillingService:
         clock: Clock,
         *,
         max_queue_size: int = _DEFAULT_QUEUE_SIZE,
+        alert_notifier: BudgetAlertNotifier | None = None,
+        alert_thresholds: Sequence[int] | None = None,
     ) -> None:
         self._repo = BillingRepository(session_factory)
         self._clock = clock
         self._budget_tracker = BudgetTracker()
-        self._queue: asyncio.Queue[UsageLedgerEntry] = asyncio.Queue(maxsize=max(1, max_queue_size))
+        self._alert_notifier = alert_notifier
+        self._alert_thresholds: tuple[int, ...] = (
+            tuple(sorted({t for t in alert_thresholds if t > 0}))
+            if alert_thresholds is not None
+            else _DEFAULT_ALERT_THRESHOLDS
+        )
+        self._queue: asyncio.Queue[_QueuedBillingEvent] = asyncio.Queue(
+            maxsize=max(1, max_queue_size)
+        )
         self._worker_task: asyncio.Task[None] | None = None
         self._logger = get_logger("maas_gateway.billing")
 
@@ -78,7 +101,13 @@ class BillingService:
                 "cost_center", entry.cost_center_id, period, entry.total_cost
             )
             self._budget_tracker.add_spend("key", entry.key_id, period, entry.total_cost)
-            self._queue.put_nowait(entry)
+            self._queue.put_nowait(
+                _QueuedBillingEvent(
+                    entry=entry,
+                    cost_center_monthly_budget=record.cost_center_monthly_budget,
+                    cost_center_alert_thresholds=record.cost_center_alert_thresholds,
+                )
+            )
             return entry
         except asyncio.QueueFull:
             self._logger.error(
@@ -97,23 +126,92 @@ class BillingService:
             )
             return None
 
-    async def _persist_entry(self, entry: UsageLedgerEntry) -> None:
+    async def _evaluate_and_send_alerts(self, event: _QueuedBillingEvent) -> None:
+        monthly_budget = event.cost_center_monthly_budget
+        if monthly_budget is None or monthly_budget <= Decimal("0"):
+            return
+
+        entry = event.entry
+        period = billing_period_for(entry.created_at)
+        start, end = month_bounds_utc(entry.created_at)
+        spend = await self._repo.sum_spend_for_cost_center(
+            entry.cost_center_id,
+            start=start,
+            end=end,
+        )
+        self._budget_tracker.set_spend("cost_center", entry.cost_center_id, period, spend)
+
+        pct = (spend * Decimal("100")) / monthly_budget
+        thresholds = sorted(
+            {
+                t
+                for t in (*self._alert_thresholds, *event.cost_center_alert_thresholds, 100)
+                if t > 0
+            }
+        )
+        for threshold in thresholds:
+            if pct < Decimal(threshold):
+                continue
+            alert_id = f"alt_{uuid4().hex}"
+            sent_at = self._clock.now()
+            initial_status = "pending" if self._alert_notifier is not None else "skipped"
+            inserted = await self._repo.try_insert_alert(
+                BudgetAlertEntry(
+                    id=alert_id,
+                    cost_center_id=entry.cost_center_id,
+                    billing_period=period,
+                    threshold_pct=threshold,
+                    spend_snapshot=spend.quantize(COST_QUANT),
+                    delivery_status=initial_status,
+                    sent_at=sent_at,
+                )
+            )
+            if not inserted or self._alert_notifier is None:
+                continue
+
+            payload = BudgetAlertPayload(
+                alert_id=alert_id,
+                tenant_id=entry.tenant_id,
+                cost_center_id=entry.cost_center_id,
+                billing_period=period,
+                threshold_pct=threshold,
+                monthly_budget=format(monthly_budget.quantize(COST_QUANT), "f"),
+                spend_snapshot=format(spend.quantize(COST_QUANT), "f"),
+                currency=entry.currency,
+                sent_at=sent_at.isoformat(),
+            )
+            try:
+                ok = await self._alert_notifier.send(payload)
+                status = "sent" if ok else "failed"
+            except Exception as exc:  # noqa: BLE001
+                self._logger.error(
+                    "budget_alert_delivery_exception",
+                    alert_id=alert_id,
+                    cost_center_id=entry.cost_center_id,
+                    threshold_pct=threshold,
+                    exc_type=type(exc).__name__,
+                )
+                status = "failed"
+            await self._repo.update_alert_status(alert_id, status)
+
+    async def _persist_event(self, event: _QueuedBillingEvent) -> None:
         try:
-            await self._repo.insert_ledger(entry)
+            await self._repo.insert_ledger(event.entry)
+            await self._evaluate_and_send_alerts(event)
         except Exception as exc:  # noqa: BLE001
             self._logger.error(
                 "billing_ledger_write_failed",
-                ledger_id=entry.id,
-                trace_id=entry.trace_id,
-                tenant_id=entry.tenant_id,
+                ledger_id=event.entry.id,
+                trace_id=event.entry.trace_id,
+                tenant_id=event.entry.tenant_id,
                 exc_type=type(exc).__name__,
             )
 
     async def _worker_loop(self) -> None:
         while True:
-            entry = await self._queue.get()
+            event = await self._queue.get()
             try:
-                await self._persist_entry(entry)
+                await self._persist_event(event)
             finally:
                 self._queue.task_done()
 
@@ -127,9 +225,9 @@ class BillingService:
         """Wait until all currently queued billing events have been processed."""
         if self._worker_task is None or self._worker_task.done():
             while not self._queue.empty():
-                entry = self._queue.get_nowait()
+                event = self._queue.get_nowait()
                 try:
-                    await self._persist_entry(entry)
+                    await self._persist_event(event)
                 finally:
                     self._queue.task_done()
             return
@@ -181,3 +279,7 @@ class BillingService:
     async def list_tenant_ledger(self, tenant_id: str) -> list[UsageLedgerEntry]:
         """Return persisted usage ledger entries for a tenant."""
         return await self._repo.list_by_tenant(tenant_id)
+
+    async def list_cost_center_alerts(self, cost_center_id: str) -> list[BudgetAlertEntry]:
+        """Return persisted budget alert records for a cost center."""
+        return await self._repo.list_alerts_for_cost_center(cost_center_id)

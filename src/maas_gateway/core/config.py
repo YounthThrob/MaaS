@@ -172,3 +172,17 @@ class Settings(BaseSettings):
         default=False,
         description="Allow same-compliance automatic fallback when an explicit model_id is used",
     )
+
+    billing_alert_webhook_url: str = Field(
+        default="",
+        description="Optional HTTP webhook URL for budget threshold alert notifications",
+    )
+    billing_alert_thresholds: list[int] = Field(
+        default_factory=lambda: [80, 95, 100],
+        description="Percentage thresholds triggering deduplicated budget webhook alerts",
+    )
+    billing_alert_timeout_seconds: float = Field(
+        default=5.0,
+        gt=0,
+        description="HTTP timeout in seconds for budget alert webhook delivery",
+    )

@@ -18,7 +18,7 @@ from maas_gateway.core.db import create_engine_and_sessionmaker
 from maas_gateway.core.errors import register_exception_handlers
 from maas_gateway.core.logging import configure_logging
 from maas_gateway.modules.adapters import AdapterService, StructuredOutputConfig
-from maas_gateway.modules.billing import BillingService
+from maas_gateway.modules.billing import BillingService, HttpWebhookNotifier
 from maas_gateway.modules.gateway import (
     GatewayService,
     InMemorySlidingWindowRateLimiter,
@@ -86,7 +86,21 @@ def create_app(
                 vllm_guided_decoding_mode=app_settings.adapter_vllm_guided_decoding_mode,
             ),
         )
-        billing_service = BillingService(session_factory, app_clock)
+        alert_notifier = (
+            HttpWebhookNotifier(
+                http_client,
+                app_settings.billing_alert_webhook_url,
+                timeout_seconds=app_settings.billing_alert_timeout_seconds,
+            )
+            if app_settings.billing_alert_webhook_url
+            else None
+        )
+        billing_service = BillingService(
+            session_factory,
+            app_clock,
+            alert_notifier=alert_notifier,
+            alert_thresholds=app_settings.billing_alert_thresholds,
+        )
         router_service = RouterService(
             registry_service,
             policy_groups=app_settings.router_policy_groups,

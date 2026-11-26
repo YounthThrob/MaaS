@@ -392,6 +392,8 @@ class ChatPipeline:
                     output_price_per_1m=selected_model.output_price_per_1m,
                     currency=selected_model.currency,
                     is_estimated=is_estimated,
+                    cost_center_monthly_budget=auth.cost_center_monthly_budget,
+                    cost_center_alert_thresholds=auth.cost_center_alert_thresholds,
                 )
             )
 
@@ -625,6 +627,8 @@ class ChatPipeline:
                             output_price_per_1m=model.output_price_per_1m,
                             currency=model.currency,
                             is_estimated=summary.is_estimated,
+                            cost_center_monthly_budget=auth.cost_center_monthly_budget,
+                            cost_center_alert_thresholds=auth.cost_center_alert_thresholds,
                         )
                     )
                 if on_complete is not None:

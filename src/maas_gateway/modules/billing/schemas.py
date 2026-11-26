@@ -59,6 +59,22 @@ class UsageRecordInput(BaseModel):
     output_price_per_1m: Decimal = Field(ge=Decimal("0"))
     currency: str = Field(default="CNY", min_length=1, max_length=8)
     is_estimated: bool = False
+    cost_center_monthly_budget: Decimal | None = None
+    cost_center_alert_thresholds: tuple[int, ...] = ()
+
+
+class BudgetAlertEntry(BaseModel):
+    """Persisted budget_alerts delivery record DTO."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    cost_center_id: str
+    billing_period: str
+    threshold_pct: int
+    spend_snapshot: Decimal
+    delivery_status: str
+    sent_at: datetime
 
 
 class UsageLedgerEntry(BaseModel):
