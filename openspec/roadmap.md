@@ -2,7 +2,7 @@
 
 > 拆分原则：每个 Change 小而可独立验收，标题采用用户故事格式「**<角色>可以<完成某个目标>，从而<获得某种结果>**」。
 > Change ID 为 kebab-case 动词开头（AGENTS.md §2）。按顺序实施，后一个 Change 可依赖前面已完成的 Change。
-> Phase 1（1.1–1.11）已全部实现并归档；Phase 2（2.1–2.10）已创建完整 OpenSpec 工件；Phase 3 仅登记，待 Phase 2 落地后再 `/opsx-propose`。
+> Phase 1（1.1–1.11）与 Phase 2（2.1–2.10）已全部实现并归档；Phase 3（3.1–3.8）已创建完整 OpenSpec 工件，准备按顺序 `/opsx-apply` 实施。
 
 ## Phase 1：最小闭环网关（MVP，已完成归档）
 
@@ -22,7 +22,7 @@
 
 **Phase 1 DoD**：虚拟 Key 经网关调用 RTX 4090 `qwen-14b`（含流式、Tool Call、JSON Schema）成功；越权与超限流正确拦截；单元 + 集成测试全绿。
 
-## Phase 2：智能路由、计费与基础观测（已创建完整工件）
+## Phase 2：智能路由、计费与基础观测（已完成归档）
 
 | # | Change ID | 用户故事 | PRD | Capability | 依赖 |
 | :-- | :-- | :-- | :-- | :-- | :-- |
@@ -39,18 +39,20 @@
 
 **Phase 2 DoD**：配置 2 个以上模型验证按合规/SLA 自动选型与故障 Fallback；验证 Token 落账、预算超额 `402` 与 Webhook 告警；`/metrics`、Trace 查询与推理模型 `<think>` 标准化均通过单元与集成测试。
 
-## Phase 3：企业安全护栏与生产加固（待创建）
+## Phase 3：企业安全护栏与生产加固（已创建完整工件）
 
-| # | Change ID | 用户故事 | PRD |
-| :-- | :-- | :-- | :-- |
-| 3.1 | `add-pii-redaction` | 租户管理员可以开启 PII 脱敏策略，从而确保敏感信息不以明文流出到上游或日志 | SAF-01, SAF-02 |
-| 3.2 | `add-prompt-injection-guard` | 租户管理员可以开启提示注入拦截，从而防止系统提示被套取或指令被覆盖 | SAF-03 |
-| 3.3 | `add-content-moderation` | 租户管理员可以启用内容安全审核，从而阻止违法违规内容进出模型 | SAF-04 |
-| 3.4 | `add-tiered-refusal-policy` | 租户管理员可以为安全事件配置 block / redact / audit_only 策略，从而在安全与可用性间取得平衡 | SAF-05 |
-| 3.5 | `add-trace-exporters` | 运维人员可以把 Trace 导出到 OpenTelemetry / Langfuse，从而接入既有观测平台 | OBS-05 |
-| 3.6 | `add-redis-rate-limiter` | 运维人员可以在多实例部署下使用 Redis 共享限流状态，从而保证限流全局准确 | GW-04(生产) |
-| 3.7 | `add-production-deployment` | 运维人员可以通过 Docker Compose 一键部署 PostgreSQL + Redis + 网关，从而快速上线生产环境 | NFR 部署弹性 |
-| 3.8 | `add-gateway-overhead-benchmark` | 运维人员可以运行压测脚本验证网关附加开销，从而确认 P99 < 30 ms | NFR 网关附加延迟 |
+| # | Change ID | 用户故事 | PRD | Capability | 依赖 |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| 3.1 | `add-pii-redaction` | 租户管理员可以开启 PII 脱敏策略，从而确保敏感信息不以明文流出到上游或日志 | SAF-01, SAF-02, §5.2 `/tenants/{id}/safety-policy` | safety-guardrails, api-gateway | 1.4, 2.8 |
+| 3.2 | `add-prompt-injection-guard` | 租户管理员可以开启提示注入拦截，从而防止系统提示被套取或指令被覆盖 | SAF-03 | safety-guardrails | 3.1 |
+| 3.3 | `add-content-moderation` | 租户管理员可以启用内容安全审核，从而阻止违法违规内容进出模型 | SAF-04 | safety-guardrails | 3.1 |
+| 3.4 | `add-tiered-refusal-policy` | 租户管理员可以为安全事件配置 block / redact / audit_only 策略，从而在安全与可用性间取得平衡 | SAF-05 | safety-guardrails | 3.1, 3.2, 3.3 |
+| 3.5 | `add-trace-exporters` | 运维人员可以把 Trace 导出到 OpenTelemetry / Langfuse，从而接入既有观测平台 | OBS-05 | observability-tracing | 2.8 |
+| 3.6 | `add-redis-rate-limiter` | 运维人员可以在多实例部署下使用 Redis 共享限流状态，从而保证限流全局准确 | GW-04(生产) | api-gateway | 1.8 |
+| 3.7 | `add-production-deployment` | 运维人员可以通过 Docker Compose 一键部署 PostgreSQL + Redis + 网关，从而快速上线生产环境 | NFR 部署弹性 | api-gateway | 3.6 |
+| 3.8 | `add-gateway-overhead-benchmark` | 运维人员可以运行压测脚本验证网关附加开销，从而确认 P99 < 30 ms | NFR 网关附加延迟 | observability-tracing | 3.4, 3.6 |
+
+**Phase 3 DoD**：模拟 PII 与提示注入/违规内容全部按策略拦截或脱敏且日志/Trace 无明文泄露；OTLP/Langfuse 异步导出故障隔离；Redis 多实例共享限流通过测试；Docker Compose + PostgreSQL 生产部署资产完整；并发压测 `gateway_overhead_ms` P99 < 30 ms。
 
 ---
 
@@ -80,3 +82,14 @@
 2. **计费与预算（2.4–2.7）**：金额一律 `Decimal`（DB `Numeric(18, 8)`，默认 `CNY`）；主键前缀 `led_`（`usage_ledger`）与 `alt_`（`budget_alerts`）；迁移序号依次为 `0003`（`usage_ledger`）、`0004`（`virtual_keys` 预算列）、`0005`（`budget_alerts`）；落账与 Webhook 告警均走 `BillingService` 异步旁路队列，异常绝不影响主请求。
 3. **可观测性（2.8–2.9）**：迁移 `0006` 创建 `request_traces`（默认不落盘明文 Prompt/Completion 正文）；`ObservabilityService` 异步旁路落盘并预留 `TraceExporter` 协议；`MaasMetrics` 使用独立 `CollectorRegistry` 暴露 PRD `OBS-04` 6 个低基数指标至 `GET /metrics`。
 4. **推理内容标准化（2.10）**：只在 `modules/adapters/` 内通过 `MAAS_ADAPTER_REASONING_MODE`（`separate | strip | passthrough`）扩展，不破坏既有 OpenAI 兼容契约。
+
+---
+
+## Phase 3 跨 Change 共享设计约定
+
+> 各 Change 的 `design.md` MUST 与以下约定保持一致，避免并行编写时接口冲突。
+
+1. **安全护栏（3.1–3.4）**：统一收敛在 `modules/safety/`；策略持久化于 `tenants.safety_policy` JSON 字段（无需新增迁移）并经 `AuthContext` 随 Key 缓存加载；`SafetyChecker` Protocol 支持 Pre-call 与 Post-call；所有安全事件（`SafetyEvent`）严禁记录明文 PII 或原始违规词，统一上报至 `ObservabilityService`（`request_traces.safety_events` 与 `maas_safety_blocks_total{tenant, rule_type}`）；`refusal_mode` 默认 `"strict"`（HTTP `400` `safety_policy_violation`），可按租户切换 `"chat_compatible"`（HTTP `200` `finish_reason="content_filter"`）。
+2. **外部 Trace 导出（3.5）**：在 `modules/observability/exporters.py` 复用全局 `httpx.AsyncClient` 直接调用 OTLP/HTTP JSON 与 Langfuse Ingestion API，零新增第三方 SDK 依赖，异常在后台协程完全隔离。
+3. **分布式限流与生产部署（3.6–3.7）**：`core/redis.py` 管理异步 Redis 客户端；`Settings.rate_limit_backend` 支持 `auto | memory | redis`（默认 `auto`，`MAAS_REDIS_URL` 为空自动降级内存）；`core/db.py` 按方言启用 PostgreSQL 连接池而不破坏 SQLite；新增 `GET /health/ready` 与 `Dockerfile` / `docker-compose.yml` / `scripts/start.{sh,ps1}`。
+4. **性能门禁（3.8）**：`scripts/benchmark_overhead.py` 以纯异步方式对完整热路径执行零延迟上游并发压测，输出非流式与 SSE 流式 P50/P95/P99，并以 `P99 < 30 ms` 作为退出码门禁。
