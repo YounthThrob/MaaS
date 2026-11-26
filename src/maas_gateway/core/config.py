@@ -25,6 +25,20 @@ class Settings(BaseSettings):
         default="sqlite+aiosqlite:///./data/maas.db",
         description="Async SQLAlchemy database URL",
     )
+    db_pool_size: int = Field(
+        default=10,
+        ge=1,
+        description="SQLAlchemy connection pool size for PostgreSQL (ignored on SQLite)",
+    )
+    db_max_overflow: int = Field(
+        default=20,
+        ge=0,
+        description="SQLAlchemy max overflow connections for PostgreSQL (ignored on SQLite)",
+    )
+    db_pool_pre_ping: bool = Field(
+        default=True,
+        description="Enable SQLAlchemy pool_pre_ping for PostgreSQL (ignored on SQLite)",
+    )
     redis_url: str = Field(
         default="",
         description="Redis URL; empty falls back to in-memory implementation",

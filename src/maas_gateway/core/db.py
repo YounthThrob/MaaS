@@ -52,14 +52,41 @@ def _ensure_sqlite_parent_dir(database_url: str) -> None:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
 
 
+def build_engine_kwargs(
+    database_url: str,
+    *,
+    echo: bool = False,
+    pool_size: int = 10,
+    max_overflow: int = 20,
+    pool_pre_ping: bool = True,
+) -> dict[str, Any]:  # Any: SQLAlchemy create_async_engine keyword arguments
+    """Build dialect-appropriate async engine kwargs (enables pooling on PostgreSQL, not SQLite)."""
+    kwargs: dict[str, Any] = {"echo": echo, "future": True}
+    if make_url(database_url).get_backend_name() != "sqlite":
+        kwargs["pool_size"] = pool_size
+        kwargs["max_overflow"] = max_overflow
+        kwargs["pool_pre_ping"] = pool_pre_ping
+    return kwargs
+
+
 def create_engine_and_sessionmaker(
     database_url: str,
     *,
     echo: bool = False,
+    pool_size: int = 10,
+    max_overflow: int = 20,
+    pool_pre_ping: bool = True,
 ) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
     """Create an async SQLAlchemy engine and session factory."""
     _ensure_sqlite_parent_dir(database_url)
-    engine = create_async_engine(database_url, echo=echo, future=True)
+    kwargs = build_engine_kwargs(
+        database_url,
+        echo=echo,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        pool_pre_ping=pool_pre_ping,
+    )
+    engine = create_async_engine(database_url, **kwargs)
     session_factory = async_sessionmaker(
         bind=engine,
         class_=AsyncSession,

@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-maas}
+      POSTGRES_USER: ${POSTGRES_USER:-maas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - maas_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-maas} -d ${POSTGRES_DB:-maas}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - maas_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${MAAS_PORT:-8080}:8080"
+    environment:
+      MAAS_ENV: ${MAAS_ENV:-prod}
+      MAAS_LOG_LEVEL: ${MAAS_LOG_LEVEL:-INFO}
+      MAAS_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-maas}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-maas}
+      MAAS_REDIS_URL: redis://redis:6379/0
+      MAAS_RATE_LIMIT_BACKEND: ${MAAS_RATE_LIMIT_BACKEND:-auto}
+      MAAS_ADMIN_MASTER_TOKEN: ${MAAS_ADMIN_MASTER_TOKEN:?set MAAS_ADMIN_MASTER_TOKEN in .env}
+      MAAS_KEY_HASH_SALT: ${MAAS_KEY_HASH_SALT:?set MAAS_KEY_HASH_SALT in .env}
+      MAAS_MODELS_CONFIG: /app/config/models.yaml
+      VLLM_LOCAL_API_KEY: ${VLLM_LOCAL_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    volumes:
+      - ./config/models.yaml:/app/config/models.yaml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready', timeout=3)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  maas_pg_data:
+  maas_redis_data:
