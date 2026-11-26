@@ -240,6 +240,7 @@ class GatewayService:
             rpm_limit=payload.rpm_limit,
             tpm_limit=payload.tpm_limit,
             key_budget=payload.key_budget,
+            budget_action=payload.budget_action,
             expires_at=expires_at,
             created_at=now,
         )
@@ -333,6 +334,11 @@ class GatewayService:
             max_compliance_level=record.max_compliance_level,
             rpm_limit=record.rpm_limit,
             tpm_limit=record.tpm_limit,
+            key_budget=record.key_budget,
+            key_budget_action=record.key_budget_action,
+            cost_center_monthly_budget=record.cost_center_monthly_budget,
+            cost_center_limit_action=record.cost_center_limit_action,
+            cost_center_alert_thresholds=record.cost_center_alert_thresholds,
         )
         if self._auth_cache is not None:
             self._auth_cache.put(key_hash, auth_ctx, record.expires_at)

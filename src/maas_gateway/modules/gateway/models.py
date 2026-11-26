@@ -89,6 +89,7 @@ class VirtualKeyORM(Base):
     rpm_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tpm_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     key_budget: Mapped[Decimal | None] = mapped_column(DecimalNumeric(), nullable=True)
+    budget_action: Mapped[str] = mapped_column(String(32), nullable=False, default="hard_limit")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

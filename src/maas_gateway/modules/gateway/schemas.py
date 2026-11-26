@@ -174,6 +174,7 @@ class VirtualKeyCreateRequest(BaseModel):
     rpm_limit: int | None = None
     tpm_limit: int | None = None
     key_budget: Decimal | None = None
+    budget_action: LimitAction = LimitAction.HARD_LIMIT
     expires_at: datetime | None = None
 
 
@@ -190,6 +191,7 @@ class VirtualKeyResponse(BaseModel):
     rpm_limit: int | None
     tpm_limit: int | None
     key_budget: Decimal | None
+    budget_action: LimitAction = LimitAction.HARD_LIMIT
     status: KeyStatus
     expires_at: datetime | None
     created_at: datetime
@@ -227,6 +229,10 @@ class VirtualKeyAuthRecord(BaseModel):
     rpm_limit: int | None
     tpm_limit: int | None
     key_budget: Decimal | None
+    key_budget_action: str = "hard_limit"
+    cost_center_monthly_budget: Decimal | None = None
+    cost_center_limit_action: str = "hard_limit"
+    cost_center_alert_thresholds: tuple[int, ...] = (80, 95)
     status: KeyStatus
     expires_at: datetime | None
 
@@ -243,3 +249,8 @@ class AuthContext(BaseModel):
     max_compliance_level: ComplianceLevel
     rpm_limit: int | None = None
     tpm_limit: int | None = None
+    key_budget: Decimal | None = None
+    key_budget_action: str = "hard_limit"
+    cost_center_monthly_budget: Decimal | None = None
+    cost_center_limit_action: str = "hard_limit"
+    cost_center_alert_thresholds: tuple[int, ...] = (80, 95)

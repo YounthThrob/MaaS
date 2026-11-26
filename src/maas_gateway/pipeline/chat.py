@@ -233,6 +233,8 @@ class ChatPipeline:
             raise StreamingNotSupportedError(
                 "Use stream_complete() for streaming chat completion requests"
             )
+        if self._billing is not None:
+            await self._billing.check_budget(auth)
 
         reservation = await self._reserve_rate_limit(request, auth)
         candidates = decision.candidates[: 1 + self._max_fallback_retries]
@@ -418,6 +420,8 @@ class ChatPipeline:
         model = decision.selected_model
         if not model.capabilities.streaming:
             raise StreamingNotSupportedError(f"Model '{model.model_id}' does not support streaming")
+        if self._billing is not None:
+            await self._billing.check_budget(auth)
 
         reservation = await self._reserve_rate_limit(request, auth)
         candidates = decision.candidates[: 1 + self._max_fallback_retries]

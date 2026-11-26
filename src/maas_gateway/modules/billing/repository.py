@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from maas_gateway.modules.billing.models import UsageLedgerORM
@@ -80,3 +80,37 @@ class BillingRepository:
             )
             rows = (await session.execute(stmt)).scalars().all()
             return [_orm_to_entry(row) for row in rows]
+
+    async def sum_spend_for_cost_center(
+        self,
+        cost_center_id: str,
+        *,
+        start: datetime,
+        end: datetime,
+    ) -> Decimal:
+        """Return cumulative Decimal total_cost for a cost center within [start, end)."""
+        async with self._session_factory() as session:
+            stmt = select(func.coalesce(func.sum(UsageLedgerORM.total_cost), 0)).where(
+                UsageLedgerORM.cost_center_id == cost_center_id,
+                UsageLedgerORM.created_at >= start,
+                UsageLedgerORM.created_at < end,
+            )
+            raw = (await session.execute(stmt)).scalar_one()
+            return _to_decimal(raw)
+
+    async def sum_spend_for_key(
+        self,
+        key_id: str,
+        *,
+        start: datetime,
+        end: datetime,
+    ) -> Decimal:
+        """Return cumulative Decimal total_cost for a virtual key within [start, end)."""
+        async with self._session_factory() as session:
+            stmt = select(func.coalesce(func.sum(UsageLedgerORM.total_cost), 0)).where(
+                UsageLedgerORM.key_id == key_id,
+                UsageLedgerORM.created_at >= start,
+                UsageLedgerORM.created_at < end,
+            )
+            raw = (await session.execute(stmt)).scalar_one()
+            return _to_decimal(raw)

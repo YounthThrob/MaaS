@@ -2,18 +2,26 @@
 
 import asyncio
 import contextlib
+from decimal import Decimal
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from maas_gateway.core.clock import Clock
+from maas_gateway.core.errors import BudgetExceededError
 from maas_gateway.core.logging import get_logger
+from maas_gateway.modules.billing.budget import (
+    BudgetTracker,
+    billing_period_for,
+    month_bounds_utc,
+)
 from maas_gateway.modules.billing.repository import BillingRepository
 from maas_gateway.modules.billing.schemas import (
     UsageLedgerEntry,
     UsageRecordInput,
     calculate_token_cost,
 )
+from maas_gateway.modules.gateway import AuthContext
 
 _DEFAULT_QUEUE_SIZE = 10000
 
@@ -30,6 +38,7 @@ class BillingService:
     ) -> None:
         self._repo = BillingRepository(session_factory)
         self._clock = clock
+        self._budget_tracker = BudgetTracker()
         self._queue: asyncio.Queue[UsageLedgerEntry] = asyncio.Queue(maxsize=max(1, max_queue_size))
         self._worker_task: asyncio.Task[None] | None = None
         self._logger = get_logger("maas_gateway.billing")
@@ -64,6 +73,11 @@ class BillingService:
         """Non-blocking enqueue of a usage event; never raises to protect the main request."""
         try:
             entry = self.build_ledger_entry(record)
+            period = billing_period_for(entry.created_at)
+            self._budget_tracker.add_spend(
+                "cost_center", entry.cost_center_id, period, entry.total_cost
+            )
+            self._budget_tracker.add_spend("key", entry.key_id, period, entry.total_cost)
             self._queue.put_nowait(entry)
             return entry
         except asyncio.QueueFull:
@@ -129,6 +143,40 @@ class BillingService:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._worker_task
             self._worker_task = None
+
+    async def _get_or_load_spend(self, scope: str, target_id: str) -> Decimal:
+        now = self._clock.now()
+        period = billing_period_for(now)
+        cached = self._budget_tracker.get_spend(scope, target_id, period)
+        if cached is not None:
+            return cached
+        start, end = month_bounds_utc(now)
+        if scope == "cost_center":
+            total = await self._repo.sum_spend_for_cost_center(target_id, start=start, end=end)
+        else:
+            total = await self._repo.sum_spend_for_key(target_id, start=start, end=end)
+        return self._budget_tracker.set_spend(scope, target_id, period, total)
+
+    async def check_budget(self, auth: AuthContext) -> None:
+        """Enforce cost center and virtual key hard budget limits (HTTP 402 on >= 100%)."""
+        if (
+            auth.cost_center_monthly_budget is not None
+            and auth.cost_center_limit_action == "hard_limit"
+        ):
+            cc_spend = await self._get_or_load_spend("cost_center", auth.cost_center_id)
+            if cc_spend >= auth.cost_center_monthly_budget:
+                raise BudgetExceededError(
+                    "Cost center monthly budget exceeded",
+                    code="budget_exceeded",
+                )
+
+        if auth.key_budget is not None and auth.key_budget_action == "hard_limit":
+            key_spend = await self._get_or_load_spend("key", auth.key_id)
+            if key_spend >= auth.key_budget:
+                raise BudgetExceededError(
+                    "Virtual key budget exceeded",
+                    code="budget_exceeded",
+                )
 
     async def list_tenant_ledger(self, tenant_id: str) -> list[UsageLedgerEntry]:
         """Return persisted usage ledger entries for a tenant."""

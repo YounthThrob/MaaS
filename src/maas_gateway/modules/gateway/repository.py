@@ -66,13 +66,18 @@ def _key_to_dto(row: VirtualKeyORM) -> VirtualKeyResponse:
         rpm_limit=row.rpm_limit,
         tpm_limit=row.tpm_limit,
         key_budget=row.key_budget,
+        budget_action=LimitAction(row.budget_action),
         status=KeyStatus(row.status),
         expires_at=_ensure_utc_optional(row.expires_at),
         created_at=_ensure_utc(row.created_at),
     )
 
 
-def _key_to_auth_record(row: VirtualKeyORM) -> VirtualKeyAuthRecord:
+def _key_to_auth_record(
+    row: VirtualKeyORM,
+    *,
+    cost_center: CostCenterORM | None = None,
+) -> VirtualKeyAuthRecord:
     return VirtualKeyAuthRecord(
         id=row.id,
         tenant_id=row.tenant_id,
@@ -83,6 +88,16 @@ def _key_to_auth_record(row: VirtualKeyORM) -> VirtualKeyAuthRecord:
         rpm_limit=row.rpm_limit,
         tpm_limit=row.tpm_limit,
         key_budget=row.key_budget,
+        key_budget_action=row.budget_action,
+        cost_center_monthly_budget=cost_center.monthly_budget if cost_center is not None else None,
+        cost_center_limit_action=(
+            cost_center.limit_action if cost_center is not None else "hard_limit"
+        ),
+        cost_center_alert_thresholds=(
+            tuple(int(t) for t in cost_center.alert_thresholds)
+            if cost_center is not None
+            else (80, 95)
+        ),
         status=KeyStatus(row.status),
         expires_at=_ensure_utc_optional(row.expires_at),
     )
@@ -221,6 +236,7 @@ class GatewayRepository:
         rpm_limit: int | None,
         tpm_limit: int | None,
         key_budget: Decimal | None,
+        budget_action: LimitAction = LimitAction.HARD_LIMIT,
         expires_at: datetime | None,
         created_at: datetime,
     ) -> VirtualKeyResponse:
@@ -238,6 +254,7 @@ class GatewayRepository:
                 rpm_limit=rpm_limit,
                 tpm_limit=tpm_limit,
                 key_budget=key_budget,
+                budget_action=budget_action.value,
                 status=KeyStatus.ACTIVE.value,
                 expires_at=expires_at,
                 created_at=created_at,
@@ -288,19 +305,20 @@ class GatewayRepository:
         self,
         key_hash: str,
     ) -> tuple[VirtualKeyAuthRecord, TenantStatus, str] | None:
-        """Fetch a key record joined with its tenant's status and stored hash."""
+        """Fetch a key record joined with tenant status, cost center budget, and stored hash."""
         async with self._session_factory() as session:
             stmt = (
-                select(VirtualKeyORM, TenantORM.status)
+                select(VirtualKeyORM, TenantORM.status, CostCenterORM)
                 .join(TenantORM, VirtualKeyORM.tenant_id == TenantORM.id)
+                .join(CostCenterORM, VirtualKeyORM.cost_center_id == CostCenterORM.id)
                 .where(VirtualKeyORM.key_hash == key_hash)
             )
             result = (await session.execute(stmt)).one_or_none()
             if result is None:
                 return None
-            key_row, tenant_status = result
+            key_row, tenant_status, cost_center_row = result
             return (
-                _key_to_auth_record(key_row),
+                _key_to_auth_record(key_row, cost_center=cost_center_row),
                 TenantStatus(tenant_status),
                 key_row.key_hash,
             )
