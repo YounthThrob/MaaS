@@ -179,6 +179,9 @@ async def test_adp06_sse_streaming_chunks_and_headers(
             assert json.loads(resp.headers["X-Maas-Route-Reason"]) == {
                 "strategy": "explicit",
                 "selected": "qwen-14b-private",
+                "compliance": "L1_PUBLIC",
+                "candidates": 1,
+                "fallback_chain": ["qwen-14b-private"],
             }
             lines = [line async for line in resp.aiter_lines() if line.startswith("data: ")]
 

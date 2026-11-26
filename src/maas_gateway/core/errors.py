@@ -231,6 +231,24 @@ class InvalidStructuredOutputError(UpstreamError):
     code = "invalid_structured_output"
 
 
+class InvalidRouteHeaderError(InvalidRequestError):
+    """HTTP 400 invalid X-Maas-Scene / X-Maas-SLA / X-Maas-Compliance header value."""
+
+    code = "invalid_route_header"
+
+
+class ComplianceViolationError(PermissionDeniedError):
+    """HTTP 403 target model does not satisfy required data compliance level."""
+
+    code = "compliance_violation"
+
+
+class NoAvailableModelError(ModelUnavailableError):
+    """HTTP 503 no registered model satisfies routing hard filters."""
+
+    code = "no_available_model"
+
+
 class UpstreamBadRequestError(InvalidRequestError):
     """HTTP 400 upstream rejected request parameters."""
 

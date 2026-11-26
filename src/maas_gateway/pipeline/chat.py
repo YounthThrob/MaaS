@@ -1,16 +1,12 @@
 """Chat completion request orchestration pipeline (GW-03, ADP-01, ADP-06, PRD §5.1)."""
 
 import asyncio
-import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
 import httpx
 
 from maas_gateway.core.errors import (
-    ModelNotAllowedError,
-    ModelNotFoundError,
-    ModelUnavailableError,
     StreamingNotSupportedError,
     UpstreamBadRequestError,
     UpstreamError,
@@ -38,7 +34,13 @@ from maas_gateway.modules.gateway import (
     RateLimitReservation,
     estimate_text_tokens,
 )
-from maas_gateway.modules.registry import DeploymentType, HealthStatus, ModelRecord, RegistryService
+from maas_gateway.modules.registry import DeploymentType, ModelRecord, RegistryService
+from maas_gateway.modules.router import (
+    RouteDecision,
+    RouteIntent,
+    RouterService,
+    parse_route_intent,
+)
 
 _MAX_UPSTREAM_MSG_LEN = 500
 
@@ -79,20 +81,16 @@ def _extract_safe_upstream_bad_request_message(resp: httpx.Response) -> str:
     return "Upstream rejected the request parameters"
 
 
-def _build_maas_headers(model_id: str) -> dict[str, str]:
-    route_reason = json.dumps(
-        {"strategy": "explicit", "selected": model_id},
-        separators=(",", ":"),
-    )
+def _build_maas_headers(decision: RouteDecision, *, fallback_used: bool = False) -> dict[str, str]:
     return {
-        "X-Maas-Model-Used": model_id,
-        "X-Maas-Route-Reason": route_reason,
-        "X-Maas-Fallback-Used": "false",
+        "X-Maas-Model-Used": decision.selected_model.model_id,
+        "X-Maas-Route-Reason": decision.reason.to_header_json(),
+        "X-Maas-Fallback-Used": "true" if fallback_used else "false",
     }
 
 
 class ChatPipeline:
-    """Orchestrates explicit model validation, adapter translation, and async upstream calls."""
+    """Orchestrates routing, adapter translation, rate limiting, and async upstream calls."""
 
     def __init__(
         self,
@@ -100,11 +98,13 @@ class ChatPipeline:
         adapters: AdapterService,
         http_client: httpx.AsyncClient,
         *,
+        router: RouterService | None = None,
         gateway: GatewayService | None = None,
         stream_read_timeout: float = 120.0,
         on_stream_complete: Callable[[StreamUsageSummary], None] | None = None,
     ) -> None:
         self._registry = registry
+        self._router = router or RouterService(registry)
         self._adapters = adapters
         self._http_client = http_client
         self._gateway = gateway
@@ -112,22 +112,22 @@ class ChatPipeline:
         self._on_stream_complete = on_stream_complete
         self._logger = get_logger("maas_gateway.pipeline.chat")
 
-    def _resolve_and_authorize_model(
+    def _route_request(
         self,
         request: ChatCompletionRequest,
         auth: AuthContext,
-    ) -> ModelRecord:
-        model = self._registry.get_model(request.model)
-        if model is None:
-            raise ModelNotFoundError(f"Model '{request.model}' not found")
-
-        if "*" not in auth.allowed_models and model.model_id not in auth.allowed_models:
-            raise ModelNotAllowedError(f"Model '{model.model_id}' is not allowed for this API key")
-
-        if model.health_status is HealthStatus.DISABLED:
-            raise ModelUnavailableError(f"Model '{model.model_id}' is currently unavailable")
-
-        return model
+        *,
+        scene: str | None = None,
+        route_intent: RouteIntent | None = None,
+    ) -> RouteDecision:
+        intent = route_intent if route_intent is not None else parse_route_intent(scene=scene)
+        estimated_tokens = estimate_prompt_tokens(request.messages)
+        return self._router.route(
+            request,
+            auth,
+            intent,
+            estimated_input_tokens=estimated_tokens,
+        )
 
     def _resolve_upstream_api_key(self, model: ModelRecord) -> str | None:
         if not model.api_key_ref:
@@ -183,9 +183,11 @@ class ChatPipeline:
         auth: AuthContext,
         *,
         scene: str | None = None,
+        route_intent: RouteIntent | None = None,
     ) -> ChatPipelineResult:
         """Execute non-streaming chat completion for an authenticated virtual key."""
-        model = self._resolve_and_authorize_model(request, auth)
+        decision = self._route_request(request, auth, scene=scene, route_intent=route_intent)
+        model = decision.selected_model
         if request.stream:
             raise StreamingNotSupportedError(
                 "Use stream_complete() for streaming chat completion requests"
@@ -193,7 +195,7 @@ class ChatPipeline:
 
         reservation = await self._reserve_rate_limit(request, auth)
         adapter_ctx = AdapterContext(
-            scene=scene,
+            scene=decision.effective_scene,
             tool_fallback_mode=self._adapters.default_tool_fallback_mode,
         )
         try:
@@ -258,7 +260,7 @@ class ChatPipeline:
 
         return ChatPipelineResult(
             response=chat_response,
-            headers=_build_maas_headers(model.model_id),
+            headers=_build_maas_headers(decision),
         )
 
     async def stream_complete(
@@ -267,17 +269,19 @@ class ChatPipeline:
         auth: AuthContext,
         *,
         scene: str | None = None,
+        route_intent: RouteIntent | None = None,
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
         on_complete: Callable[[StreamUsageSummary], None] | None = None,
     ) -> ChatStreamResult:
         """Establish upstream SSE stream first, then yield zero-buffer normalized frames."""
-        model = self._resolve_and_authorize_model(request, auth)
+        decision = self._route_request(request, auth, scene=scene, route_intent=route_intent)
+        model = decision.selected_model
         if not model.capabilities.streaming:
             raise StreamingNotSupportedError(f"Model '{model.model_id}' does not support streaming")
 
         reservation = await self._reserve_rate_limit(request, auth)
         adapter_ctx = AdapterContext(
-            scene=scene,
+            scene=decision.effective_scene,
             tool_fallback_mode=self._adapters.default_tool_fallback_mode,
         )
         try:
@@ -327,7 +331,7 @@ class ChatPipeline:
         headers = {
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
-            **_build_maas_headers(model.model_id),
+            **_build_maas_headers(decision),
         }
 
         async def _event_stream() -> AsyncIterator[str]:

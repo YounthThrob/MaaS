@@ -28,6 +28,7 @@ from maas_gateway.modules.registry import (
     ModelHealthChecker,
     RegistryService,
 )
+from maas_gateway.modules.router import RouterService
 from maas_gateway.pipeline import ChatPipeline
 
 
@@ -84,10 +85,15 @@ def create_app(
                 vllm_guided_decoding_mode=app_settings.adapter_vllm_guided_decoding_mode,
             ),
         )
+        router_service = RouterService(
+            registry_service,
+            policy_groups=app_settings.router_policy_groups,
+        )
         chat_pipeline = ChatPipeline(
             registry_service,
             adapter_service,
             http_client,
+            router=router_service,
             gateway=gateway_service,
             stream_read_timeout=app_settings.upstream_stream_read_timeout,
         )
@@ -114,6 +120,7 @@ def create_app(
             application.state.gateway_service = gateway_service
             application.state.http_client = http_client
             application.state.adapter_service = adapter_service
+            application.state.router_service = router_service
             application.state.chat_pipeline = chat_pipeline
             application.state.health_checker = health_checker
             application.state.started_at = app_clock.now()

@@ -191,18 +191,17 @@ async def test_prd51_chat_streaming_not_supported_returns_400(
 async def test_prd51_chat_unregistered_or_auto_model_returns_404(
     app_and_client: tuple[FastAPI, httpx.AsyncClient],
 ) -> None:
-    """PRD §5.1: Unregistered model or 'auto' returns 404 model_not_found."""
+    """PRD §5.1: Unregistered model returns 404 model_not_found."""
     _, client = app_and_client
     headers = await _issue_key(client)
-    for target in ("auto", "unknown-model"):
-        resp = await client.post(
-            "/v1/chat/completions",
-            headers=headers,
-            json={"model": target, "messages": [{"role": "user", "content": "hi"}]},
-        )
-        assert resp.status_code == 404
-        assert resp.json()["error"]["type"] == "invalid_request_error"
-        assert resp.json()["error"]["code"] == "model_not_found"
+    resp = await client.post(
+        "/v1/chat/completions",
+        headers=headers,
+        json={"model": "unknown-model", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert resp.status_code == 404
+    assert resp.json()["error"]["type"] == "invalid_request_error"
+    assert resp.json()["error"]["code"] == "model_not_found"
 
 
 async def test_prd51_chat_disabled_model_returns_503(
@@ -290,6 +289,9 @@ async def test_prd51_chat_success_returns_maas_headers(
     assert json.loads(resp.headers["X-Maas-Route-Reason"]) == {
         "strategy": "explicit",
         "selected": "qwen-14b-private",
+        "compliance": "L1_PUBLIC",
+        "candidates": 1,
+        "fallback_chain": ["qwen-14b-private"],
     }
 
 

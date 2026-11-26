@@ -129,16 +129,15 @@ async def test_prd51_chat_streaming_not_supported_returns_400() -> None:
 
 
 async def test_prd51_chat_unregistered_or_auto_model_returns_404() -> None:
-    """PRD §5.1: Unregistered model or 'auto' raises 404 without calling upstream."""
+    """PRD §5.1: Unregistered model raises 404 model_not_found without calling upstream."""
     with respx.mock(assert_all_called=False) as router:
         route = router.post(UPSTREAM_URL).mock(return_value=httpx.Response(200, json=_ok_body()))
         async with httpx.AsyncClient() as client:
             pipeline = _make_pipeline([_make_model()], client)
-            for name in ("auto", "unknown-model"):
-                with pytest.raises(ModelNotFoundError) as exc_info:
-                    await pipeline.complete(_req(model=name), _auth())
-                assert exc_info.value.http_status == 404
-                assert exc_info.value.code == "model_not_found"
+            with pytest.raises(ModelNotFoundError) as exc_info:
+                await pipeline.complete(_req(model="unknown-model"), _auth())
+            assert exc_info.value.http_status == 404
+            assert exc_info.value.code == "model_not_found"
         assert not route.called
 
 
@@ -188,6 +187,9 @@ async def test_gw03_wildcard_allowed_models_succeeds() -> None:
     assert json.loads(result.headers["X-Maas-Route-Reason"]) == {
         "strategy": "explicit",
         "selected": "qwen-14b-private",
+        "compliance": "L1_PUBLIC",
+        "candidates": 1,
+        "fallback_chain": ["qwen-14b-private"],
     }
 
 

@@ -1,6 +1,6 @@
 """Application configuration loaded via environment variables."""
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -156,4 +156,9 @@ class Settings(BaseSettings):
         default=10,
         ge=1,
         description="Maximum concurrent upstream health probe requests per round",
+    )
+
+    router_policy_groups: dict[str, dict[str, Any]] = Field(  # Any: policy group JSON config
+        default_factory=dict,
+        description="Named virtual routing policy groups mapping to default routing constraints",
     )
