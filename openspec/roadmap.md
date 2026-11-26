@@ -2,7 +2,7 @@
 
 > 拆分原则：每个 Change 小而可独立验收，标题采用用户故事格式「**<角色>可以<完成某个目标>，从而<获得某种结果>**」。
 > Change ID 为 kebab-case 动词开头（AGENTS.md §2）。按顺序实施，后一个 Change 可依赖前面已完成的 Change。
-> Phase 1（1.1–1.11）与 Phase 2（2.1–2.10）已全部实现并归档；Phase 3（3.1–3.8）已创建完整 OpenSpec 工件，准备按顺序 `/opsx-apply` 实施。
+> Phase 1（1.1–1.11）、Phase 2（2.1–2.10）与 Phase 3（3.1–3.8）共 29 项 OpenSpec 变更已全部实现并归档。
 
 ## Phase 1：最小闭环网关（MVP，已完成归档）
 
@@ -39,7 +39,7 @@
 
 **Phase 2 DoD**：配置 2 个以上模型验证按合规/SLA 自动选型与故障 Fallback；验证 Token 落账、预算超额 `402` 与 Webhook 告警；`/metrics`、Trace 查询与推理模型 `<think>` 标准化均通过单元与集成测试。
 
-## Phase 3：企业安全护栏与生产加固（已创建完整工件）
+## Phase 3：企业安全护栏与生产加固（已完成归档）
 
 | # | Change ID | 用户故事 | PRD | Capability | 依赖 |
 | :-- | :-- | :-- | :-- | :-- | :-- |
