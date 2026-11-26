@@ -1,6 +1,7 @@
 """Observability & Tracing module public exports (observability-tracing)."""
 
 from maas_gateway.modules.observability.exporters import TraceExporter
+from maas_gateway.modules.observability.metrics import MaasMetrics
 from maas_gateway.modules.observability.schemas import (
     RequestTraceInput,
     RequestTraceRecord,
@@ -12,6 +13,7 @@ from maas_gateway.modules.observability.schemas import (
 from maas_gateway.modules.observability.service import ObservabilityService
 
 __all__ = [
+    "MaasMetrics",
     "ObservabilityService",
     "RequestTraceInput",
     "RequestTraceRecord",

@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from maas_gateway import __version__
 from maas_gateway.api.admin import admin_router
 from maas_gateway.api.health import router as health_router
+from maas_gateway.api.metrics import router as metrics_router
 from maas_gateway.api.middleware import TraceIdMiddleware
 from maas_gateway.api.v1 import v1_router
 from maas_gateway.core.clock import Clock, SystemClock
@@ -24,7 +25,7 @@ from maas_gateway.modules.gateway import (
     InMemorySlidingWindowRateLimiter,
     VirtualKeyCache,
 )
-from maas_gateway.modules.observability import ObservabilityService
+from maas_gateway.modules.observability import MaasMetrics, ObservabilityService
 from maas_gateway.modules.registry import (
     HttpUpstreamProber,
     ModelHealthChecker,
@@ -42,6 +43,7 @@ def create_app(
     app_settings = settings or Settings()
     app_clock = clock or SystemClock()
     configure_logging(app_settings.log_level)
+    app_metrics = MaasMetrics()
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -102,7 +104,11 @@ def create_app(
             alert_notifier=alert_notifier,
             alert_thresholds=app_settings.billing_alert_thresholds,
         )
-        observability_service = ObservabilityService(session_factory, app_clock)
+        observability_service = ObservabilityService(
+            session_factory,
+            app_clock,
+            metrics=app_metrics,
+        )
         router_service = RouterService(
             registry_service,
             policy_groups=app_settings.router_policy_groups,
@@ -167,11 +173,13 @@ def create_app(
     )
     application.state.settings = app_settings
     application.state.clock = app_clock
+    application.state.metrics = app_metrics
     application.state.started_at = app_clock.now()
 
     application.add_middleware(TraceIdMiddleware)
     register_exception_handlers(application)
     application.include_router(health_router)
+    application.include_router(metrics_router)
     application.include_router(admin_router)
     application.include_router(v1_router)
 

@@ -10,6 +10,7 @@ from maas_gateway.core.clock import Clock
 from maas_gateway.core.errors import NotFoundError
 from maas_gateway.core.logging import get_logger
 from maas_gateway.modules.observability.exporters import TraceExporter
+from maas_gateway.modules.observability.metrics import MaasMetrics
 from maas_gateway.modules.observability.repository import ObservabilityRepository
 from maas_gateway.modules.observability.schemas import (
     RequestTraceInput,
@@ -32,11 +33,13 @@ class ObservabilityService:
         session_factory: async_sessionmaker[AsyncSession],
         clock: Clock,
         *,
+        metrics: MaasMetrics | None = None,
         exporters: Sequence[TraceExporter] | None = None,
         max_queue_size: int = _DEFAULT_QUEUE_SIZE,
     ) -> None:
         self._repo = ObservabilityRepository(session_factory)
         self._clock = clock
+        self._metrics = metrics
         self._exporters: list[TraceExporter] = list(exporters) if exporters else []
         self._queue: asyncio.Queue[RequestTraceRecord] = asyncio.Queue(
             maxsize=max(1, max_queue_size)
@@ -49,7 +52,28 @@ class ObservabilityService:
         self._exporters.append(exporter)
 
     def enqueue_trace(self, trace_input: RequestTraceInput) -> RequestTraceRecord | None:
-        """Non-blocking enqueue of a trace record; never raises to protect the main request."""
+        """Non-blocking enqueue of a trace record + instant Prometheus metric update."""
+        if self._metrics is not None:
+            model_label = trace_input.selected_model or trace_input.requested_model
+            self._metrics.record_request(
+                tenant=trace_input.tenant_id,
+                model=model_label,
+                status_code=trace_input.status_code,
+                fallback_used=trace_input.fallback_used,
+                ttft_ms=trace_input.ttft_ms,
+                tpot_ms=trace_input.tpot_ms,
+                prompt_tokens=trace_input.prompt_tokens,
+                completion_tokens=trace_input.completion_tokens,
+            )
+            for attempt in trace_input.fallback_attempts:
+                att_model = str(attempt.get("model_id", model_label))
+                att_err = str(attempt.get("error_code", "upstream_error"))
+                self._metrics.record_upstream_error(model=att_model, error_type=att_err)
+            if trace_input.status_code >= 500 and not trace_input.fallback_attempts:
+                self._metrics.record_upstream_error(
+                    model=model_label,
+                    error_type=trace_input.error_type or f"http_{trace_input.status_code}",
+                )
         try:
             record = RequestTraceRecord(
                 **trace_input.model_dump(),
