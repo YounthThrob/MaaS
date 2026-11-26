@@ -2,13 +2,22 @@
 
 from datetime import datetime, timezone
 from decimal import Decimal
+from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from maas_gateway.modules.billing.models import BudgetAlertORM, UsageLedgerORM
-from maas_gateway.modules.billing.schemas import COST_QUANT, BudgetAlertEntry, UsageLedgerEntry
+from maas_gateway.modules.billing.schemas import (
+    COST_QUANT,
+    BillingFilterQuery,
+    BillingLedgerQuery,
+    BillingSummaryItem,
+    BillingSummaryQuery,
+    BudgetAlertEntry,
+    UsageLedgerEntry,
+)
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -166,3 +175,89 @@ class BillingRepository:
                 )
                 for row in rows
             ]
+
+    @staticmethod
+    def _apply_filters(stmt: Any, query: BillingFilterQuery) -> Any:  # Any: SQLAlchemy Select
+        if query.start_time is not None:
+            stmt = stmt.where(UsageLedgerORM.created_at >= _ensure_utc(query.start_time))
+        if query.end_time is not None:
+            stmt = stmt.where(UsageLedgerORM.created_at <= _ensure_utc(query.end_time))
+        if query.tenant_id is not None:
+            stmt = stmt.where(UsageLedgerORM.tenant_id == query.tenant_id)
+        if query.cost_center_id is not None:
+            stmt = stmt.where(UsageLedgerORM.cost_center_id == query.cost_center_id)
+        if query.model_id is not None:
+            stmt = stmt.where(UsageLedgerORM.model_id == query.model_id)
+        return stmt
+
+    async def aggregate_summary(self, query: BillingSummaryQuery) -> list[BillingSummaryItem]:
+        """Aggregate token usage and exact Decimal costs grouped by tenant/cost_center/model."""
+        group_col = {
+            "tenant": UsageLedgerORM.tenant_id,
+            "cost_center": UsageLedgerORM.cost_center_id,
+            "model": UsageLedgerORM.model_id,
+        }[query.group_by]
+
+        async with self._session_factory() as session:
+            stmt = select(
+                group_col.label("group_key"),
+                UsageLedgerORM.currency.label("currency"),
+                func.count(UsageLedgerORM.id).label("request_count"),
+                func.coalesce(func.sum(UsageLedgerORM.prompt_tokens), 0).label("prompt_tokens"),
+                func.coalesce(func.sum(UsageLedgerORM.completion_tokens), 0).label(
+                    "completion_tokens"
+                ),
+                func.coalesce(func.sum(UsageLedgerORM.total_tokens), 0).label("total_tokens"),
+                func.coalesce(func.sum(UsageLedgerORM.total_cost), 0).label("total_cost"),
+            )
+            stmt = self._apply_filters(stmt, query)
+            stmt = stmt.group_by(group_col, UsageLedgerORM.currency).order_by(
+                group_col.asc(),
+                UsageLedgerORM.currency.asc(),
+            )
+            rows = (await session.execute(stmt)).all()
+            return [
+                BillingSummaryItem(
+                    group_key=str(row.group_key),
+                    currency=str(row.currency),
+                    request_count=int(row.request_count),
+                    prompt_tokens=int(row.prompt_tokens),
+                    completion_tokens=int(row.completion_tokens),
+                    total_tokens=int(row.total_tokens),
+                    total_cost=_to_decimal(row.total_cost),
+                )
+                for row in rows
+            ]
+
+    async def list_ledger_paginated(
+        self,
+        query: BillingLedgerQuery,
+        *,
+        cursor: tuple[datetime, str] | None = None,
+    ) -> tuple[list[UsageLedgerEntry], bool]:
+        """Return cursor-paginated usage_ledger entries ordered by created_at DESC, id DESC."""
+        async with self._session_factory() as session:
+            stmt = self._apply_filters(select(UsageLedgerORM), query)
+            if cursor is not None:
+                c_dt, c_id = cursor
+                stmt = stmt.where(
+                    or_(
+                        UsageLedgerORM.created_at < c_dt,
+                        and_(UsageLedgerORM.created_at == c_dt, UsageLedgerORM.id < c_id),
+                    )
+                )
+            stmt = stmt.order_by(
+                UsageLedgerORM.created_at.desc(),
+                UsageLedgerORM.id.desc(),
+            ).limit(query.limit + 1)
+            rows = list((await session.execute(stmt)).scalars().all())
+            has_more = len(rows) > query.limit
+            return [_orm_to_entry(r) for r in rows[: query.limit]], has_more
+
+    async def list_ledger_for_export(self, query: BillingFilterQuery) -> list[UsageLedgerEntry]:
+        """Return filtered usage_ledger entries ordered chronologically for billing export."""
+        async with self._session_factory() as session:
+            stmt = self._apply_filters(select(UsageLedgerORM), query)
+            stmt = stmt.order_by(UsageLedgerORM.created_at.asc(), UsageLedgerORM.id.asc())
+            rows = (await session.execute(stmt)).scalars().all()
+            return [_orm_to_entry(row) for row in rows]

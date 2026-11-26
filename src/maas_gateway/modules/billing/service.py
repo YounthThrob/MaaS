@@ -2,6 +2,8 @@
 
 import asyncio
 import contextlib
+import csv
+import io
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -21,10 +23,18 @@ from maas_gateway.modules.billing.budget import (
 from maas_gateway.modules.billing.repository import BillingRepository
 from maas_gateway.modules.billing.schemas import (
     COST_QUANT,
+    BillingFilterQuery,
+    BillingLedgerItemResponse,
+    BillingLedgerListResponse,
+    BillingLedgerQuery,
+    BillingSummaryQuery,
+    BillingSummaryResponse,
     BudgetAlertEntry,
     UsageLedgerEntry,
     UsageRecordInput,
     calculate_token_cost,
+    decode_ledger_cursor,
+    encode_ledger_cursor,
 )
 from maas_gateway.modules.gateway import AuthContext
 
@@ -283,3 +293,74 @@ class BillingService:
     async def list_cost_center_alerts(self, cost_center_id: str) -> list[BudgetAlertEntry]:
         """Return persisted budget alert records for a cost center."""
         return await self._repo.list_alerts_for_cost_center(cost_center_id)
+
+    async def get_summary(self, query: BillingSummaryQuery) -> BillingSummaryResponse:
+        """Aggregate token usage and Decimal cost by tenant, cost_center, or model (BIL-04)."""
+        items = await self._repo.aggregate_summary(query)
+        return BillingSummaryResponse(group_by=query.group_by, data=items)
+
+    async def list_ledger(self, query: BillingLedgerQuery) -> BillingLedgerListResponse:
+        """Return cursor-paginated usage_ledger rows matching filters (BIL-04)."""
+        decoded = decode_ledger_cursor(query.cursor) if query.cursor is not None else None
+        entries, has_more = await self._repo.list_ledger_paginated(query, cursor=decoded)
+        next_cursor = (
+            encode_ledger_cursor(entries[-1].created_at, entries[-1].id)
+            if has_more and entries
+            else None
+        )
+        return BillingLedgerListResponse(
+            data=[BillingLedgerItemResponse.from_entry(e) for e in entries],
+            next_cursor=next_cursor,
+            has_more=has_more,
+        )
+
+    async def export_json(self, query: BillingFilterQuery) -> list[BillingLedgerItemResponse]:
+        """Return filtered ledger records serialized for JSON export (BIL-04)."""
+        entries = await self._repo.list_ledger_for_export(query)
+        return [BillingLedgerItemResponse.from_entry(e) for e in entries]
+
+    async def export_csv(self, query: BillingFilterQuery) -> str:
+        """Render filtered ledger records as RFC 4180 UTF-8 CSV with header row (BIL-04)."""
+        entries = await self._repo.list_ledger_for_export(query)
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "id",
+                "trace_id",
+                "tenant_id",
+                "cost_center_id",
+                "key_id",
+                "model_id",
+                "prompt_tokens",
+                "completion_tokens",
+                "total_tokens",
+                "input_cost",
+                "output_cost",
+                "total_cost",
+                "currency",
+                "is_estimated",
+                "created_at",
+            ]
+        )
+        for e in entries:
+            writer.writerow(
+                [
+                    e.id,
+                    e.trace_id,
+                    e.tenant_id,
+                    e.cost_center_id,
+                    e.key_id,
+                    e.model_id,
+                    e.prompt_tokens,
+                    e.completion_tokens,
+                    e.total_tokens,
+                    format(e.input_cost.quantize(COST_QUANT), "f"),
+                    format(e.output_cost.quantize(COST_QUANT), "f"),
+                    format(e.total_cost.quantize(COST_QUANT), "f"),
+                    e.currency,
+                    "true" if e.is_estimated else "false",
+                    e.created_at.isoformat(),
+                ]
+            )
+        return buf.getvalue()

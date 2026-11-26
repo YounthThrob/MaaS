@@ -9,6 +9,7 @@ from maas_gateway.core.config import Settings
 from maas_gateway.core.errors import AuthenticationError
 from maas_gateway.core.logging import get_logger
 from maas_gateway.core.security import verify_secret_token
+from maas_gateway.modules.billing import BillingService
 from maas_gateway.modules.gateway import AuthContext, GatewayService
 from maas_gateway.modules.registry import ModelHealthChecker, RegistryService
 from maas_gateway.modules.router import RouterService
@@ -79,6 +80,11 @@ def get_chat_pipeline(request: Request) -> ChatPipeline:
 def get_router_service(request: Request) -> RouterService:
     """Return the singleton RouterService mounted on app.state."""
     return cast(RouterService, request.app.state.router_service)
+
+
+def get_billing_service(request: Request) -> BillingService:
+    """Return the singleton BillingService mounted on app.state."""
+    return cast(BillingService, request.app.state.billing_service)
 
 
 async def authenticate_virtual_key(request: Request) -> AuthContext:
