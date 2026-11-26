@@ -85,6 +85,17 @@ class RouteReason(BaseModel):
         return json.dumps(payload, separators=(",", ":"))
 
 
+class FallbackAttempt(BaseModel):
+    """Record of a failed upstream candidate attempt during automatic fallback (RTR-03)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    model_id: str
+    error_code: str
+    status_code: int | None = None
+    latency_ms: int = Field(default=0, ge=0)
+
+
 class RouteDecision(BaseModel):
     """Final routing output containing selected model, ordered candidates, and route reason."""
 

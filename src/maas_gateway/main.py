@@ -88,6 +88,7 @@ def create_app(
         router_service = RouterService(
             registry_service,
             policy_groups=app_settings.router_policy_groups,
+            explicit_fallback_enabled=app_settings.router_explicit_fallback_enabled,
         )
         chat_pipeline = ChatPipeline(
             registry_service,
@@ -96,6 +97,7 @@ def create_app(
             router=router_service,
             gateway=gateway_service,
             stream_read_timeout=app_settings.upstream_stream_read_timeout,
+            max_fallback_retries=app_settings.router_max_fallback_retries,
         )
         health_prober = HttpUpstreamProber(
             http_client,

@@ -2,6 +2,7 @@
 
 from maas_gateway.modules.router.latency import LatencyTracker
 from maas_gateway.modules.router.schemas import (
+    FallbackAttempt,
     PolicyGroupConfig,
     RouteDecision,
     RouteIntent,
@@ -26,6 +27,7 @@ __all__ = [
     "DEFAULT_SLA_WEIGHTS",
     "CandidateScorer",
     "DefaultCandidateScorer",
+    "FallbackAttempt",
     "LatencyTracker",
     "PolicyGroupConfig",
     "RouteDecision",

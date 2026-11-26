@@ -162,3 +162,13 @@ class Settings(BaseSettings):
         default_factory=dict,
         description="Named virtual routing policy groups mapping to default routing constraints",
     )
+    router_max_fallback_retries: int = Field(
+        default=2,
+        ge=0,
+        le=5,
+        description="Maximum number of fallback candidate retries after primary upstream failure",
+    )
+    router_explicit_fallback_enabled: bool = Field(
+        default=False,
+        description="Allow same-compliance automatic fallback when an explicit model_id is used",
+    )

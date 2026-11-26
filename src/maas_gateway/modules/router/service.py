@@ -51,8 +51,10 @@ class RouterService:
         policy_groups: Mapping[str, PolicyGroupConfig | dict[str, Any]] | None = None,
         scorer: CandidateScorer | None = None,
         latency_tracker: LatencyTracker | None = None,
+        explicit_fallback_enabled: bool = False,
     ) -> None:
         self._registry = registry
+        self._explicit_fallback_enabled = explicit_fallback_enabled
         self._latency_tracker = latency_tracker or LatencyTracker()
         self._weighted_scorer: WeightedCandidateScorer | None = (
             None
@@ -99,6 +101,8 @@ class RouterService:
         request: ChatCompletionRequest,
         auth: AuthContext,
         intent: RouteIntent,
+        *,
+        estimated_input_tokens: int = 0,
     ) -> RouteDecision:
         model = self._registry.get_model(request.model)
         if model is None:
@@ -116,18 +120,31 @@ class RouterService:
                 f"required compliance level '{intent.compliance.value}'"
             )
 
+        candidates: list[ModelRecord] = [model]
+        if self._explicit_fallback_enabled:
+            required_floor = _max_compliance(intent.compliance, model.compliance_level)
+            backups = filter_candidates(
+                [m for m in self._registry.list_models() if m.model_id != model.model_id],
+                request=request,
+                auth=auth,
+                required_compliance=required_floor,
+                estimated_input_tokens=estimated_input_tokens,
+            ).candidates
+            if backups:
+                candidates.extend(self._scorer.rank(backups, intent=intent))
+
         reason = RouteReason(
             strategy="explicit",
             selected=model.model_id,
             compliance=intent.compliance.value,
             scene=intent.scene.value if intent.scene is not None else None,
             sla=intent.sla.value if intent.sla is not None else None,
-            candidates=1,
-            fallback_chain=[model.model_id],
+            candidates=len(candidates),
+            fallback_chain=[m.model_id for m in candidates],
         )
         return RouteDecision(
             selected_model=model,
-            candidates=(model,),
+            candidates=tuple(candidates),
             reason=reason,
             effective_scene=intent.scene.value if intent.scene is not None else None,
             effective_sla=intent.sla,
@@ -231,4 +248,9 @@ class RouterService:
                 estimated_input_tokens=estimated_input_tokens,
                 policy_group=policy_group,
             )
-        return self._route_explicit(request, auth, req_intent)
+        return self._route_explicit(
+            request,
+            auth,
+            req_intent,
+            estimated_input_tokens=estimated_input_tokens,
+        )

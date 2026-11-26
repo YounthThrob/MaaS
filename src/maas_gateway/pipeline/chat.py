@@ -37,8 +37,10 @@ from maas_gateway.modules.gateway import (
 )
 from maas_gateway.modules.registry import DeploymentType, ModelRecord, RegistryService
 from maas_gateway.modules.router import (
+    FallbackAttempt,
     RouteDecision,
     RouteIntent,
+    RouteReason,
     RouterService,
     parse_route_intent,
 )
@@ -52,6 +54,8 @@ class ChatPipelineResult:
 
     response: ChatCompletionResponse
     headers: dict[str, str]
+    fallback_used: bool = False
+    fallback_attempts: tuple[FallbackAttempt, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,8 @@ class ChatStreamResult:
     stream: AsyncIterator[str]
     headers: dict[str, str]
     close: Callable[[], Awaitable[None]]
+    fallback_used: bool = False
+    fallback_attempts: tuple[FallbackAttempt, ...] = ()
 
 
 def _extract_safe_upstream_bad_request_message(resp: httpx.Response) -> str:
@@ -80,6 +86,34 @@ def _extract_safe_upstream_bad_request_message(resp: httpx.Response) -> str:
         if isinstance(detail, str) and detail.strip():
             return detail.strip()[:_MAX_UPSTREAM_MSG_LEN]
     return "Upstream rejected the request parameters"
+
+
+def _is_retryable_upstream_status(status_code: int) -> bool:
+    return status_code == 429 or status_code >= 500
+
+
+def _with_selected_model(decision: RouteDecision, model: ModelRecord) -> RouteDecision:
+    if decision.selected_model.model_id == model.model_id:
+        return decision
+    updated_reason = RouteReason(
+        strategy=decision.reason.strategy,
+        selected=model.model_id,
+        compliance=decision.reason.compliance,
+        scene=decision.reason.scene,
+        sla=decision.reason.sla,
+        candidates=decision.reason.candidates,
+        filtered_out=decision.reason.filtered_out,
+        fallback_chain=decision.reason.fallback_chain,
+        score=decision.reason.score,
+    )
+    return RouteDecision(
+        selected_model=model,
+        candidates=decision.candidates,
+        reason=updated_reason,
+        effective_scene=decision.effective_scene,
+        effective_sla=decision.effective_sla,
+        effective_compliance=decision.effective_compliance,
+    )
 
 
 def _build_maas_headers(decision: RouteDecision, *, fallback_used: bool = False) -> dict[str, str]:
@@ -102,6 +136,7 @@ class ChatPipeline:
         router: RouterService | None = None,
         gateway: GatewayService | None = None,
         stream_read_timeout: float = 120.0,
+        max_fallback_retries: int = 2,
         on_stream_complete: Callable[[StreamUsageSummary], None] | None = None,
     ) -> None:
         self._registry = registry
@@ -110,6 +145,7 @@ class ChatPipeline:
         self._http_client = http_client
         self._gateway = gateway
         self._stream_read_timeout = stream_read_timeout
+        self._max_fallback_retries = max(0, max_fallback_retries)
         self._on_stream_complete = on_stream_complete
         self._logger = get_logger("maas_gateway.pipeline.chat")
 
@@ -188,59 +224,126 @@ class ChatPipeline:
     ) -> ChatPipelineResult:
         """Execute non-streaming chat completion for an authenticated virtual key."""
         decision = self._route_request(request, auth, scene=scene, route_intent=route_intent)
-        model = decision.selected_model
         if request.stream:
             raise StreamingNotSupportedError(
                 "Use stream_complete() for streaming chat completion requests"
             )
 
         reservation = await self._reserve_rate_limit(request, auth)
-        adapter_ctx = AdapterContext(
-            scene=decision.effective_scene,
-            tool_fallback_mode=self._adapters.default_tool_fallback_mode,
-        )
+        candidates = decision.candidates[: 1 + self._max_fallback_retries]
+        attempts: list[FallbackAttempt] = []
+        last_error: Exception | None = None
+        selected_model = decision.selected_model
+        chat_response: ChatCompletionResponse | None = None
+
         try:
-            adapter = self._adapters.resolve_adapter(model)
-            api_key = self._resolve_upstream_api_key(model)
-            upstream_req = adapter.build_request(request, model, api_key, context=adapter_ctx)
-
-            upstream_start = time.perf_counter()
-            try:
-                resp = await self._http_client.request(
-                    upstream_req.method,
-                    upstream_req.url,
-                    headers=upstream_req.headers,
-                    json=upstream_req.json_body,
+            for idx, candidate in enumerate(candidates):
+                adapter_ctx = AdapterContext(
+                    scene=decision.effective_scene,
+                    tool_fallback_mode=self._adapters.default_tool_fallback_mode,
                 )
-            except httpx.TimeoutException as exc:
-                self._logger.warning("upstream_timeout", model_id=model.model_id)
-                raise UpstreamTimeoutError("Upstream inference request timed out") from exc
-            except httpx.HTTPError as exc:
-                self._logger.warning(
-                    "upstream_http_error",
-                    model_id=model.model_id,
-                    exc_type=type(exc).__name__,
+                adapter = self._adapters.resolve_adapter(candidate)
+                api_key = self._resolve_upstream_api_key(candidate)
+                upstream_req = adapter.build_request(
+                    request,
+                    candidate,
+                    api_key,
+                    context=adapter_ctx,
                 )
-                raise UpstreamError("Upstream inference request failed") from exc
 
-            self._raise_for_upstream_status(resp, model.model_id)
-            self._router.record_ttft(model.model_id, (time.perf_counter() - upstream_start) * 1000)
+                upstream_start = time.perf_counter()
+                try:
+                    resp = await self._http_client.request(
+                        upstream_req.method,
+                        upstream_req.url,
+                        headers=upstream_req.headers,
+                        json=upstream_req.json_body,
+                    )
+                except httpx.TimeoutException as exc:
+                    elapsed_ms = max(0, int((time.perf_counter() - upstream_start) * 1000))
+                    self._logger.warning("upstream_timeout", model_id=candidate.model_id)
+                    attempts.append(
+                        FallbackAttempt(
+                            model_id=candidate.model_id,
+                            error_code="upstream_timeout",
+                            status_code=504,
+                            latency_ms=elapsed_ms,
+                        )
+                    )
+                    last_error = UpstreamTimeoutError("Upstream inference request timed out")
+                    last_error.__cause__ = exc
+                    if idx + 1 < len(candidates):
+                        continue
+                    raise last_error from exc
+                except httpx.HTTPError as exc:
+                    elapsed_ms = max(0, int((time.perf_counter() - upstream_start) * 1000))
+                    self._logger.warning(
+                        "upstream_http_error",
+                        model_id=candidate.model_id,
+                        exc_type=type(exc).__name__,
+                    )
+                    attempts.append(
+                        FallbackAttempt(
+                            model_id=candidate.model_id,
+                            error_code="upstream_error",
+                            status_code=502,
+                            latency_ms=elapsed_ms,
+                        )
+                    )
+                    last_error = UpstreamError("Upstream inference request failed")
+                    last_error.__cause__ = exc
+                    if idx + 1 < len(candidates):
+                        continue
+                    raise last_error from exc
 
-            try:
-                raw_body = resp.json()
-            except ValueError as exc:
-                self._logger.warning("upstream_invalid_json", model_id=model.model_id)
-                raise UpstreamError("Upstream returned invalid JSON") from exc
+                if _is_retryable_upstream_status(resp.status_code):
+                    elapsed_ms = max(0, int((time.perf_counter() - upstream_start) * 1000))
+                    self._logger.warning(
+                        "upstream_error_status",
+                        model_id=candidate.model_id,
+                        status_code=resp.status_code,
+                    )
+                    attempts.append(
+                        FallbackAttempt(
+                            model_id=candidate.model_id,
+                            error_code=f"upstream_http_{resp.status_code}",
+                            status_code=resp.status_code,
+                            latency_ms=elapsed_ms,
+                        )
+                    )
+                    last_error = UpstreamError(
+                        f"Upstream inference service returned HTTP {resp.status_code}"
+                    )
+                    if idx + 1 < len(candidates):
+                        continue
+                    raise last_error
 
-            if not isinstance(raw_body, dict):
-                raise UpstreamError("Upstream returned unexpected response format")
+                self._raise_for_upstream_status(resp, candidate.model_id)
+                self._router.record_ttft(
+                    candidate.model_id,
+                    (time.perf_counter() - upstream_start) * 1000,
+                )
 
-            chat_response = adapter.parse_response(
-                raw_body,
-                model,
-                context=adapter_ctx,
-                request=request,
-            )
+                try:
+                    raw_body = resp.json()
+                except ValueError as exc:
+                    self._logger.warning("upstream_invalid_json", model_id=candidate.model_id)
+                    raise UpstreamError("Upstream returned invalid JSON") from exc
+
+                if not isinstance(raw_body, dict):
+                    raise UpstreamError("Upstream returned unexpected response format")
+
+                chat_response = adapter.parse_response(
+                    raw_body,
+                    candidate,
+                    context=adapter_ctx,
+                    request=request,
+                )
+                selected_model = candidate
+                break
+
+            if chat_response is None:
+                raise last_error or UpstreamError("Upstream inference request failed")
         except Exception:
             if self._gateway is not None:
                 await self._gateway.release_token_reservation(reservation)
@@ -261,9 +364,13 @@ class ChatPipeline:
                 actual_total_tokens=total_tokens,
             )
 
+        fallback_used = len(attempts) > 0
+        final_decision = _with_selected_model(decision, selected_model)
         return ChatPipelineResult(
             response=chat_response,
-            headers=_build_maas_headers(decision),
+            headers=_build_maas_headers(final_decision, fallback_used=fallback_used),
+            fallback_used=fallback_used,
+            fallback_attempts=tuple(attempts),
         )
 
     async def stream_complete(
@@ -283,59 +390,130 @@ class ChatPipeline:
             raise StreamingNotSupportedError(f"Model '{model.model_id}' does not support streaming")
 
         reservation = await self._reserve_rate_limit(request, auth)
-        adapter_ctx = AdapterContext(
-            scene=decision.effective_scene,
-            tool_fallback_mode=self._adapters.default_tool_fallback_mode,
+        candidates = decision.candidates[: 1 + self._max_fallback_retries]
+        attempts: list[FallbackAttempt] = []
+        last_error: Exception | None = None
+        selected_model = model
+        upstream_resp: httpx.Response | None = None
+        upstream_start = time.perf_counter()
+
+        base_timeout = self._http_client.timeout
+        stream_timeout = httpx.Timeout(
+            connect=base_timeout.connect,
+            read=self._stream_read_timeout,
+            write=base_timeout.write,
+            pool=base_timeout.pool,
         )
+
         try:
-            adapter = self._adapters.resolve_adapter(model)
-            api_key = self._resolve_upstream_api_key(model)
-            upstream_req = adapter.build_request(request, model, api_key, context=adapter_ctx)
-
-            base_timeout = self._http_client.timeout
-            stream_timeout = httpx.Timeout(
-                connect=base_timeout.connect,
-                read=self._stream_read_timeout,
-                write=base_timeout.write,
-                pool=base_timeout.pool,
-            )
-            httpx_req = self._http_client.build_request(
-                upstream_req.method,
-                upstream_req.url,
-                headers=upstream_req.headers,
-                json=upstream_req.json_body,
-                timeout=stream_timeout,
-            )
-
-            upstream_start = time.perf_counter()
-            try:
-                upstream_resp = await self._http_client.send(httpx_req, stream=True)
-            except httpx.TimeoutException as exc:
-                self._logger.warning("upstream_stream_connect_timeout", model_id=model.model_id)
-                raise UpstreamTimeoutError("Upstream inference request timed out") from exc
-            except httpx.HTTPError as exc:
-                self._logger.warning(
-                    "upstream_stream_connect_error",
-                    model_id=model.model_id,
-                    exc_type=type(exc).__name__,
+            for idx, candidate in enumerate(candidates):
+                adapter_ctx = AdapterContext(
+                    scene=decision.effective_scene,
+                    tool_fallback_mode=self._adapters.default_tool_fallback_mode,
                 )
-                raise UpstreamError("Upstream inference request failed") from exc
+                adapter = self._adapters.resolve_adapter(candidate)
+                api_key = self._resolve_upstream_api_key(candidate)
+                upstream_req = adapter.build_request(
+                    request,
+                    candidate,
+                    api_key,
+                    context=adapter_ctx,
+                )
+                httpx_req = self._http_client.build_request(
+                    upstream_req.method,
+                    upstream_req.url,
+                    headers=upstream_req.headers,
+                    json=upstream_req.json_body,
+                    timeout=stream_timeout,
+                )
 
-            if upstream_resp.status_code >= 400:
+                upstream_start = time.perf_counter()
                 try:
-                    await upstream_resp.aread()
-                finally:
-                    await upstream_resp.aclose()
-                self._raise_for_upstream_status(upstream_resp, model.model_id)
+                    candidate_resp = await self._http_client.send(httpx_req, stream=True)
+                except httpx.TimeoutException as exc:
+                    elapsed_ms = max(0, int((time.perf_counter() - upstream_start) * 1000))
+                    self._logger.warning(
+                        "upstream_stream_connect_timeout",
+                        model_id=candidate.model_id,
+                    )
+                    attempts.append(
+                        FallbackAttempt(
+                            model_id=candidate.model_id,
+                            error_code="upstream_timeout",
+                            status_code=504,
+                            latency_ms=elapsed_ms,
+                        )
+                    )
+                    last_error = UpstreamTimeoutError("Upstream inference request timed out")
+                    if idx + 1 < len(candidates):
+                        continue
+                    raise last_error from exc
+                except httpx.HTTPError as exc:
+                    elapsed_ms = max(0, int((time.perf_counter() - upstream_start) * 1000))
+                    self._logger.warning(
+                        "upstream_stream_connect_error",
+                        model_id=candidate.model_id,
+                        exc_type=type(exc).__name__,
+                    )
+                    attempts.append(
+                        FallbackAttempt(
+                            model_id=candidate.model_id,
+                            error_code="upstream_error",
+                            status_code=502,
+                            latency_ms=elapsed_ms,
+                        )
+                    )
+                    last_error = UpstreamError("Upstream inference request failed")
+                    if idx + 1 < len(candidates):
+                        continue
+                    raise last_error from exc
+
+                if candidate_resp.status_code >= 400:
+                    try:
+                        await candidate_resp.aread()
+                    finally:
+                        await candidate_resp.aclose()
+                    if _is_retryable_upstream_status(candidate_resp.status_code):
+                        elapsed_ms = max(0, int((time.perf_counter() - upstream_start) * 1000))
+                        self._logger.warning(
+                            "upstream_error_status",
+                            model_id=candidate.model_id,
+                            status_code=candidate_resp.status_code,
+                        )
+                        attempts.append(
+                            FallbackAttempt(
+                                model_id=candidate.model_id,
+                                error_code=f"upstream_http_{candidate_resp.status_code}",
+                                status_code=candidate_resp.status_code,
+                                latency_ms=elapsed_ms,
+                            )
+                        )
+                        last_error = UpstreamError(
+                            f"Upstream inference service returned HTTP {candidate_resp.status_code}"
+                        )
+                        if idx + 1 < len(candidates):
+                            continue
+                        raise last_error
+                    self._raise_for_upstream_status(candidate_resp, candidate.model_id)
+
+                selected_model = candidate
+                upstream_resp = candidate_resp
+                break
+
+            if upstream_resp is None:
+                raise last_error or UpstreamError("Upstream inference request failed")
         except Exception:
             if self._gateway is not None:
                 await self._gateway.release_token_reservation(reservation)
             raise
 
+        model = selected_model
+        fallback_used = len(attempts) > 0
+        final_decision = _with_selected_model(decision, model)
         headers = {
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
-            **_build_maas_headers(decision),
+            **_build_maas_headers(final_decision, fallback_used=fallback_used),
         }
 
         async def _event_stream() -> AsyncIterator[str]:
@@ -408,4 +586,6 @@ class ChatPipeline:
             stream=_event_stream(),
             headers=headers,
             close=upstream_resp.aclose,
+            fallback_used=fallback_used,
+            fallback_attempts=tuple(attempts),
         )
