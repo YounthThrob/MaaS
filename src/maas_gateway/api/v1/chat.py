@@ -28,11 +28,14 @@ async def create_chat_completion(
         sla=http_request.headers.get("x-maas-sla"),
         compliance=http_request.headers.get("x-maas-compliance"),
     )
+    raw_trace_id = getattr(http_request.state, "trace_id", None)
+    trace_id = raw_trace_id if isinstance(raw_trace_id, str) and raw_trace_id else None
     if payload.stream:
         stream_result = await pipeline.stream_complete(
             payload,
             auth,
             route_intent=route_intent,
+            trace_id=trace_id,
             is_disconnected=http_request.is_disconnected,
         )
         return StreamingResponse(
@@ -41,7 +44,7 @@ async def create_chat_completion(
             headers=stream_result.headers,
         )
 
-    result = await pipeline.complete(payload, auth, route_intent=route_intent)
+    result = await pipeline.complete(payload, auth, route_intent=route_intent, trace_id=trace_id)
     for header_name, header_val in result.headers.items():
         response.headers[header_name] = header_val
     return result.response

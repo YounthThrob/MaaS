@@ -18,6 +18,7 @@ from maas_gateway.core.db import create_engine_and_sessionmaker
 from maas_gateway.core.errors import register_exception_handlers
 from maas_gateway.core.logging import configure_logging
 from maas_gateway.modules.adapters import AdapterService, StructuredOutputConfig
+from maas_gateway.modules.billing import BillingService
 from maas_gateway.modules.gateway import (
     GatewayService,
     InMemorySlidingWindowRateLimiter,
@@ -85,6 +86,7 @@ def create_app(
                 vllm_guided_decoding_mode=app_settings.adapter_vllm_guided_decoding_mode,
             ),
         )
+        billing_service = BillingService(session_factory, app_clock)
         router_service = RouterService(
             registry_service,
             policy_groups=app_settings.router_policy_groups,
@@ -96,6 +98,7 @@ def create_app(
             http_client,
             router=router_service,
             gateway=gateway_service,
+            billing=billing_service,
             stream_read_timeout=app_settings.upstream_stream_read_timeout,
             max_fallback_retries=app_settings.router_max_fallback_retries,
         )
@@ -123,14 +126,17 @@ def create_app(
             application.state.http_client = http_client
             application.state.adapter_service = adapter_service
             application.state.router_service = router_service
+            application.state.billing_service = billing_service
             application.state.chat_pipeline = chat_pipeline
             application.state.health_checker = health_checker
             application.state.started_at = app_clock.now()
+            billing_service.start()
             if app_settings.healthcheck_enabled:
                 health_checker.start()
             yield
         finally:
             await health_checker.stop()
+            await billing_service.stop()
             await http_client.aclose()
             await engine.dispose()
 

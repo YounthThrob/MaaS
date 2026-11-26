@@ -1,0 +1,82 @@
+"""Async repository for usage_ledger persistence (internal to billing module)."""
+
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from maas_gateway.modules.billing.models import UsageLedgerORM
+from maas_gateway.modules.billing.schemas import COST_QUANT, UsageLedgerEntry
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _to_decimal(val: Decimal | float | int | str) -> Decimal:
+    return Decimal(str(val)).quantize(COST_QUANT)
+
+
+def _orm_to_entry(row: UsageLedgerORM) -> UsageLedgerEntry:
+    return UsageLedgerEntry(
+        id=row.id,
+        trace_id=row.trace_id,
+        tenant_id=row.tenant_id,
+        cost_center_id=row.cost_center_id,
+        key_id=row.key_id,
+        model_id=row.model_id,
+        prompt_tokens=row.prompt_tokens,
+        completion_tokens=row.completion_tokens,
+        total_tokens=row.total_tokens,
+        input_cost=_to_decimal(row.input_cost),
+        output_cost=_to_decimal(row.output_cost),
+        total_cost=_to_decimal(row.total_cost),
+        currency=row.currency,
+        is_estimated=bool(row.is_estimated),
+        created_at=_ensure_utc(row.created_at),
+    )
+
+
+class BillingRepository:
+    """Data access layer for usage_ledger."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    async def insert_ledger(self, entry: UsageLedgerEntry) -> UsageLedgerEntry:
+        """Persist a single usage_ledger entry."""
+        async with self._session_factory() as session, session.begin():
+            row = UsageLedgerORM(
+                id=entry.id,
+                trace_id=entry.trace_id,
+                tenant_id=entry.tenant_id,
+                cost_center_id=entry.cost_center_id,
+                key_id=entry.key_id,
+                model_id=entry.model_id,
+                prompt_tokens=entry.prompt_tokens,
+                completion_tokens=entry.completion_tokens,
+                total_tokens=entry.total_tokens,
+                input_cost=entry.input_cost,
+                output_cost=entry.output_cost,
+                total_cost=entry.total_cost,
+                currency=entry.currency,
+                is_estimated=entry.is_estimated,
+                created_at=entry.created_at,
+            )
+            session.add(row)
+            await session.flush()
+            return _orm_to_entry(row)
+
+    async def list_by_tenant(self, tenant_id: str) -> list[UsageLedgerEntry]:
+        """List all ledger entries belonging to a specific tenant (tenant_id enforced)."""
+        async with self._session_factory() as session:
+            stmt = (
+                select(UsageLedgerORM)
+                .where(UsageLedgerORM.tenant_id == tenant_id)
+                .order_by(UsageLedgerORM.created_at.asc(), UsageLedgerORM.id.asc())
+            )
+            rows = (await session.execute(stmt)).scalars().all()
+            return [_orm_to_entry(row) for row in rows]

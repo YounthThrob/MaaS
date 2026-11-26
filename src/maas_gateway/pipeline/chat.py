@@ -4,6 +4,7 @@ import asyncio
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from uuid import uuid4
 
 import httpx
 
@@ -29,6 +30,7 @@ from maas_gateway.modules.adapters.streaming import (
     estimate_tokens_from_char_count,
     iter_sse_frames,
 )
+from maas_gateway.modules.billing import BillingService, UsageRecordInput
 from maas_gateway.modules.gateway import (
     AuthContext,
     GatewayService,
@@ -135,6 +137,7 @@ class ChatPipeline:
         *,
         router: RouterService | None = None,
         gateway: GatewayService | None = None,
+        billing: BillingService | None = None,
         stream_read_timeout: float = 120.0,
         max_fallback_retries: int = 2,
         on_stream_complete: Callable[[StreamUsageSummary], None] | None = None,
@@ -144,6 +147,7 @@ class ChatPipeline:
         self._adapters = adapters
         self._http_client = http_client
         self._gateway = gateway
+        self._billing = billing
         self._stream_read_timeout = stream_read_timeout
         self._max_fallback_retries = max(0, max_fallback_retries)
         self._on_stream_complete = on_stream_complete
@@ -221,6 +225,7 @@ class ChatPipeline:
         *,
         scene: str | None = None,
         route_intent: RouteIntent | None = None,
+        trace_id: str | None = None,
     ) -> ChatPipelineResult:
         """Execute non-streaming chat completion for an authenticated virtual key."""
         decision = self._route_request(request, auth, scene=scene, route_intent=route_intent)
@@ -349,19 +354,43 @@ class ChatPipeline:
                 await self._gateway.release_token_reservation(reservation)
             raise
 
+        if chat_response.usage is not None:
+            prompt_tokens = chat_response.usage.prompt_tokens
+            completion_tokens = chat_response.usage.completion_tokens
+            total_tokens = chat_response.usage.total_tokens
+            is_estimated = False
+        else:
+            output_text = "".join(
+                choice.message.content
+                for choice in chat_response.choices
+                if isinstance(choice.message.content, str)
+            )
+            prompt_tokens = estimate_prompt_tokens(request.messages)
+            completion_tokens = estimate_text_tokens(output_text)
+            total_tokens = prompt_tokens + completion_tokens
+            is_estimated = True
+
         if self._gateway is not None and reservation is not None:
-            if chat_response.usage is not None:
-                total_tokens = chat_response.usage.total_tokens
-            else:
-                output_text = "".join(
-                    choice.message.content
-                    for choice in chat_response.choices
-                    if isinstance(choice.message.content, str)
-                )
-                total_tokens = reservation.estimated_tokens + estimate_text_tokens(output_text)
             await self._gateway.record_token_usage(
                 reservation,
                 actual_total_tokens=total_tokens,
+            )
+
+        if self._billing is not None:
+            self._billing.enqueue_usage(
+                UsageRecordInput(
+                    trace_id=trace_id or uuid4().hex,
+                    tenant_id=auth.tenant_id,
+                    cost_center_id=auth.cost_center_id,
+                    key_id=auth.key_id,
+                    model_id=selected_model.model_id,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    input_price_per_1m=selected_model.input_price_per_1m,
+                    output_price_per_1m=selected_model.output_price_per_1m,
+                    currency=selected_model.currency,
+                    is_estimated=is_estimated,
+                )
             )
 
         fallback_used = len(attempts) > 0
@@ -380,6 +409,7 @@ class ChatPipeline:
         *,
         scene: str | None = None,
         route_intent: RouteIntent | None = None,
+        trace_id: str | None = None,
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
         on_complete: Callable[[StreamUsageSummary], None] | None = None,
     ) -> ChatStreamResult:
@@ -576,6 +606,22 @@ class ChatPipeline:
                     await self._gateway.record_token_usage(
                         reservation,
                         actual_total_tokens=summary.total_tokens,
+                    )
+                if self._billing is not None:
+                    self._billing.enqueue_usage(
+                        UsageRecordInput(
+                            trace_id=trace_id or uuid4().hex,
+                            tenant_id=auth.tenant_id,
+                            cost_center_id=auth.cost_center_id,
+                            key_id=auth.key_id,
+                            model_id=model.model_id,
+                            prompt_tokens=summary.prompt_tokens,
+                            completion_tokens=summary.completion_tokens,
+                            input_price_per_1m=model.input_price_per_1m,
+                            output_price_per_1m=model.output_price_per_1m,
+                            currency=model.currency,
+                            is_estimated=summary.is_estimated,
+                        )
                     )
                 if on_complete is not None:
                     on_complete(summary)
