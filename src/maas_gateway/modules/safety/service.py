@@ -6,6 +6,7 @@ from typing import Any
 
 from maas_gateway.modules.adapters.schemas import ChatMessage
 from maas_gateway.modules.safety.base import SafetyChecker, SafetyContext
+from maas_gateway.modules.safety.injection import PromptInjectionChecker
 from maas_gateway.modules.safety.pii import PiiSafetyChecker, StreamPiiRestorer
 from maas_gateway.modules.safety.schemas import SafetyEvent, SafetyPolicy
 
@@ -36,7 +37,9 @@ class SafetyService:
 
     def __init__(self, checkers: Sequence[SafetyChecker] | None = None) -> None:
         self._checkers: list[SafetyChecker] = (
-            list(checkers) if checkers is not None else [PiiSafetyChecker()]
+            list(checkers)
+            if checkers is not None
+            else [PromptInjectionChecker(), PiiSafetyChecker()]
         )
 
     def register_checker(self, checker: SafetyChecker) -> None:
@@ -77,6 +80,7 @@ class SafetyService:
         updated_messages: list[ChatMessage] = []
 
         for msg in messages:
+            context.current_role = msg.role
             if isinstance(msg.content, str):
                 new_text, blocked, reason, msg_events = await self._run_input_text(
                     msg.content,

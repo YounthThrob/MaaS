@@ -13,6 +13,7 @@ class SafetyContext:
     pii_map: dict[str, str] = field(default_factory=dict)
     reverse_pii_map: dict[str, str] = field(default_factory=dict)
     pii_counters: dict[str, int] = field(default_factory=dict)
+    current_role: str = "user"
 
 
 @dataclass(frozen=True)

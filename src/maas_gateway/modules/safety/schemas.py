@@ -15,6 +15,14 @@ class PiiAction(str, Enum):
     BLOCK = "block"
 
 
+class PromptInjectionAction(str, Enum):
+    """Action applied when prompt injection risk exceeds threshold (SAF-03)."""
+
+    DISABLED = "disabled"
+    BLOCK = "block"
+    AUDIT_ONLY = "audit_only"
+
+
 class PiiType(str, Enum):
     """Supported Chinese and general PII entity categories (SAF-02)."""
 
@@ -47,6 +55,8 @@ class SafetyPolicy(BaseModel):
             PiiType.IPV4,
         ]
     )
+    prompt_injection_action: PromptInjectionAction = PromptInjectionAction.DISABLED
+    prompt_injection_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
 
 
 class SafetyEvent(BaseModel):
