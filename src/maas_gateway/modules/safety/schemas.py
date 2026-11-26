@@ -23,6 +23,25 @@ class PromptInjectionAction(str, Enum):
     AUDIT_ONLY = "audit_only"
 
 
+class ContentModerationAction(str, Enum):
+    """Action applied when disallowed content is detected (SAF-04)."""
+
+    DISABLED = "disabled"
+    BLOCK = "block"
+    REDACT = "redact"
+    AUDIT_ONLY = "audit_only"
+
+
+class ModerationCategory(str, Enum):
+    """Content safety moderation categories (SAF-04)."""
+
+    POLITICS = "politics"
+    PORN = "porn"
+    VIOLENCE = "violence"
+    ILLEGAL = "illegal"
+    CUSTOM = "custom"
+
+
 class PiiType(str, Enum):
     """Supported Chinese and general PII entity categories (SAF-02)."""
 
@@ -57,6 +76,17 @@ class SafetyPolicy(BaseModel):
     )
     prompt_injection_action: PromptInjectionAction = PromptInjectionAction.DISABLED
     prompt_injection_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
+    content_moderation_action: ContentModerationAction = ContentModerationAction.DISABLED
+    content_moderation_categories: list[ModerationCategory] = Field(
+        default_factory=lambda: [
+            ModerationCategory.POLITICS,
+            ModerationCategory.PORN,
+            ModerationCategory.VIOLENCE,
+            ModerationCategory.ILLEGAL,
+            ModerationCategory.CUSTOM,
+        ]
+    )
+    custom_blocked_words: list[str] = Field(default_factory=list)
 
 
 class SafetyEvent(BaseModel):

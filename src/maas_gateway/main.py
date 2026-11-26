@@ -32,7 +32,7 @@ from maas_gateway.modules.registry import (
     RegistryService,
 )
 from maas_gateway.modules.router import RouterService
-from maas_gateway.modules.safety import SafetyService
+from maas_gateway.modules.safety import HttpModerationHook, SafetyService
 from maas_gateway.pipeline import ChatPipeline
 
 
@@ -116,7 +116,17 @@ def create_app(
             policy_groups=app_settings.router_policy_groups,
             explicit_fallback_enabled=app_settings.router_explicit_fallback_enabled,
         )
-        safety_service = SafetyService()
+        moderation_hook = (
+            HttpModerationHook(
+                http_client,
+                app_settings.safety_moderation_hook_url,
+                timeout_seconds=app_settings.safety_moderation_hook_timeout_seconds,
+                fail_open=app_settings.safety_moderation_hook_fail_open,
+            )
+            if app_settings.safety_moderation_hook_url
+            else None
+        )
+        safety_service = SafetyService(moderation_hook=moderation_hook)
         chat_pipeline = ChatPipeline(
             registry_service,
             adapter_service,

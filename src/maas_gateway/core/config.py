@@ -190,3 +190,17 @@ class Settings(BaseSettings):
         gt=0,
         description="HTTP timeout in seconds for budget alert webhook delivery",
     )
+
+    safety_moderation_hook_url: str = Field(
+        default="",
+        description="Optional HTTP guardrail moderation hook URL (SAF-04)",
+    )
+    safety_moderation_hook_timeout_seconds: float = Field(
+        default=2.0,
+        gt=0,
+        description="HTTP timeout in seconds for external content moderation hook",
+    )
+    safety_moderation_hook_fail_open: bool = Field(
+        default=True,
+        description="Allow traffic when external moderation hook fails or times out",
+    )

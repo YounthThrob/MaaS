@@ -7,6 +7,13 @@ from maas_gateway.modules.safety.injection import (
     PromptInjectionChecker,
     RuleBasedInjectionClassifier,
 )
+from maas_gateway.modules.safety.moderation import (
+    AhoCorasickMatcher,
+    ContentModerationChecker,
+    HttpModerationHook,
+    ModerationHook,
+    ModerationHookResult,
+)
 from maas_gateway.modules.safety.pii import (
     PiiSafetyChecker,
     StreamPiiRestorer,
@@ -15,6 +22,8 @@ from maas_gateway.modules.safety.pii import (
     restore_sse_frame_pii,
 )
 from maas_gateway.modules.safety.schemas import (
+    ContentModerationAction,
+    ModerationCategory,
     PiiAction,
     PiiType,
     PromptInjectionAction,
@@ -25,9 +34,16 @@ from maas_gateway.modules.safety.schemas import (
 from maas_gateway.modules.safety.service import PostCallResult, PreCallResult, SafetyService
 
 __all__ = [
+    "AhoCorasickMatcher",
     "CheckerResult",
+    "ContentModerationAction",
+    "ContentModerationChecker",
+    "HttpModerationHook",
     "InjectionAssessment",
     "InjectionClassifier",
+    "ModerationCategory",
+    "ModerationHook",
+    "ModerationHookResult",
     "PiiAction",
     "PiiSafetyChecker",
     "PiiType",

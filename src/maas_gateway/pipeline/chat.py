@@ -420,6 +420,10 @@ class ChatPipeline:
                                 safety_context,
                             )
                             safety_events.extend(post_res.events)
+                            if post_res.blocked:
+                                raise SafetyViolationError(
+                                    post_res.block_reason or "Response blocked by safety policy"
+                                )
                             choice.message.content = post_res.text
                 selected_model = candidate
                 break

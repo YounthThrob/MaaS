@@ -7,6 +7,7 @@ from typing import Any
 from maas_gateway.modules.adapters.schemas import ChatMessage
 from maas_gateway.modules.safety.base import SafetyChecker, SafetyContext
 from maas_gateway.modules.safety.injection import PromptInjectionChecker
+from maas_gateway.modules.safety.moderation import ContentModerationChecker, ModerationHook
 from maas_gateway.modules.safety.pii import PiiSafetyChecker, StreamPiiRestorer
 from maas_gateway.modules.safety.schemas import SafetyEvent, SafetyPolicy
 
@@ -35,11 +36,20 @@ class PostCallResult:
 class SafetyService:
     """Public entrypoint for tenant-scoped Pre-call and Post-call safety guardrails."""
 
-    def __init__(self, checkers: Sequence[SafetyChecker] | None = None) -> None:
+    def __init__(
+        self,
+        checkers: Sequence[SafetyChecker] | None = None,
+        *,
+        moderation_hook: ModerationHook | None = None,
+    ) -> None:
         self._checkers: list[SafetyChecker] = (
             list(checkers)
             if checkers is not None
-            else [PromptInjectionChecker(), PiiSafetyChecker()]
+            else [
+                PromptInjectionChecker(),
+                ContentModerationChecker(hook=moderation_hook),
+                PiiSafetyChecker(),
+            ]
         )
 
     def register_checker(self, checker: SafetyChecker) -> None:
