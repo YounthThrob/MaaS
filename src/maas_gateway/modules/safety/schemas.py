@@ -59,6 +59,13 @@ class SafetyStage(str, Enum):
     POST_CALL = "post_call"
 
 
+class RefusalMode(str, Enum):
+    """Delivery mode when a safety rule blocks a request or response (SAF-05)."""
+
+    STRICT = "strict"
+    CHAT_COMPATIBLE = "chat_compatible"
+
+
 class SafetyPolicy(BaseModel):
     """Per-tenant safety guardrails configuration persisted in tenants.safety_policy."""
 
@@ -87,6 +94,12 @@ class SafetyPolicy(BaseModel):
         ]
     )
     custom_blocked_words: list[str] = Field(default_factory=list)
+    refusal_mode: RefusalMode = RefusalMode.STRICT
+    refusal_message: str = Field(
+        default="I'm sorry, I cannot assist with that request due to safety policy.",
+        min_length=1,
+        max_length=1000,
+    )
 
 
 class SafetyEvent(BaseModel):

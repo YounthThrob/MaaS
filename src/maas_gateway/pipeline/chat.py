@@ -55,11 +55,15 @@ from maas_gateway.modules.router import (
     parse_route_intent,
 )
 from maas_gateway.modules.safety import (
+    RefusalMode,
     SafetyContext,
     SafetyEvent,
     SafetyPolicy,
     SafetyService,
+    build_refusal_completion,
+    iter_refusal_sse_frames,
     restore_sse_frame_pii,
+    summarize_safety_action,
 )
 
 _MAX_UPSTREAM_MSG_LEN = 500
@@ -179,14 +183,21 @@ class ChatPipeline:
         *,
         trace_id: str,
         req_start: float,
-    ) -> tuple[ChatCompletionRequest, SafetyPolicy, SafetyContext, list[SafetyEvent]]:
+    ) -> tuple[
+        ChatCompletionRequest,
+        SafetyPolicy,
+        SafetyContext,
+        list[SafetyEvent],
+        bool,
+    ]:
         if self._safety is None:
-            return request, SafetyPolicy(), SafetyContext(), []
+            return request, SafetyPolicy(), SafetyContext(), [], False
         policy = self._safety.parse_policy(auth.safety_policy)
         pre_res = await self._safety.run_pre_call(request.messages, policy)
         events = list(pre_res.events)
         if pre_res.blocked:
             elapsed_ms = round((time.perf_counter() - req_start) * 1000, 3)
+            is_chat_compat = policy.refusal_mode is RefusalMode.CHAT_COMPATIBLE
             if self._observability is not None:
                 self._observability.enqueue_trace(
                     RequestTraceInput(
@@ -198,17 +209,21 @@ class ChatPipeline:
                         safety_events=[e.model_dump(mode="json") for e in events],
                         gateway_overhead_ms=elapsed_ms,
                         total_latency_ms=elapsed_ms,
-                        status_code=400,
-                        error_type="safety_policy_violation",
+                        status_code=200 if is_chat_compat else 400,
+                        error_type=None if is_chat_compat else "safety_policy_violation",
                     )
                 )
-            raise SafetyViolationError(pre_res.block_reason or "Request blocked by safety policy")
+            if not is_chat_compat:
+                raise SafetyViolationError(
+                    pre_res.block_reason or "Request blocked by safety policy"
+                )
+            return request, policy, pre_res.context, events, True
         effective_request = (
             request.model_copy(update={"messages": pre_res.messages})
             if pre_res.messages is not request.messages
             else request
         )
-        return effective_request, policy, pre_res.context, events
+        return effective_request, policy, pre_res.context, events, False
 
     def _route_request(
         self,
@@ -291,12 +306,28 @@ class ChatPipeline:
             raise StreamingNotSupportedError(
                 "Use stream_complete() for streaming chat completion requests"
             )
-        request, safety_policy, safety_context, safety_events = await self._run_pre_call_safety(
+        (
+            request,
+            safety_policy,
+            safety_context,
+            safety_events,
+            pre_blocked,
+        ) = await self._run_pre_call_safety(
             request,
             auth,
             trace_id=resolved_trace_id,
             req_start=req_start,
         )
+        if pre_blocked:
+            return ChatPipelineResult(
+                response=build_refusal_completion(
+                    request.model,
+                    safety_policy.refusal_message,
+                    trace_id=resolved_trace_id,
+                ),
+                headers={"X-Maas-Safety-Action": "blocked"},
+            )
+        post_blocked = False
         decision = self._route_request(request, auth, scene=scene, route_intent=route_intent)
         if self._billing is not None:
             await self._billing.check_budget(auth)
@@ -421,6 +452,11 @@ class ChatPipeline:
                             )
                             safety_events.extend(post_res.events)
                             if post_res.blocked:
+                                if safety_policy.refusal_mode is RefusalMode.CHAT_COMPATIBLE:
+                                    post_blocked = True
+                                    choice.message.content = safety_policy.refusal_message
+                                    choice.finish_reason = "content_filter"
+                                    continue
                                 raise SafetyViolationError(
                                     post_res.block_reason or "Response blocked by safety policy"
                                 )
@@ -524,9 +560,13 @@ class ChatPipeline:
                     status_code=200,
                 )
             )
+        resp_headers = _build_maas_headers(final_decision, fallback_used=fallback_used)
+        safety_action = summarize_safety_action(safety_events, blocked=post_blocked)
+        if safety_action is not None:
+            resp_headers["X-Maas-Safety-Action"] = safety_action
         return ChatPipelineResult(
             response=chat_response,
-            headers=_build_maas_headers(final_decision, fallback_used=fallback_used),
+            headers=resp_headers,
             fallback_used=fallback_used,
             fallback_attempts=tuple(attempts),
         )
@@ -545,12 +585,36 @@ class ChatPipeline:
         """Establish upstream SSE stream first, then yield zero-buffer normalized frames."""
         req_start = time.perf_counter()
         resolved_trace_id = trace_id or uuid4().hex
-        request, _safety_policy, safety_context, safety_events = await self._run_pre_call_safety(
+        (
+            request,
+            safety_policy,
+            safety_context,
+            safety_events,
+            pre_blocked,
+        ) = await self._run_pre_call_safety(
             request,
             auth,
             trace_id=resolved_trace_id,
             req_start=req_start,
         )
+        if pre_blocked:
+
+            async def _noop_close() -> None:
+                return None
+
+            return ChatStreamResult(
+                stream=iter_refusal_sse_frames(
+                    request.model,
+                    safety_policy.refusal_message,
+                    trace_id=resolved_trace_id,
+                ),
+                headers={
+                    "Cache-Control": "no-cache",
+                    "X-Accel-Buffering": "no",
+                    "X-Maas-Safety-Action": "blocked",
+                },
+                close=_noop_close,
+            )
         decision = self._route_request(request, auth, scene=scene, route_intent=route_intent)
         model = decision.selected_model
         if not model.capabilities.streaming:
@@ -685,6 +749,9 @@ class ChatPipeline:
             "X-Accel-Buffering": "no",
             **_build_maas_headers(final_decision, fallback_used=fallback_used),
         }
+        stream_safety_action = summarize_safety_action(safety_events)
+        if stream_safety_action is not None:
+            headers["X-Maas-Safety-Action"] = stream_safety_action
 
         async def _event_stream() -> AsyncIterator[str]:
             exact_usage: UsageInfo | None = None

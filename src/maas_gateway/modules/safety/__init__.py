@@ -21,12 +21,18 @@ from maas_gateway.modules.safety.pii import (
     restore_pii_placeholders,
     restore_sse_frame_pii,
 )
+from maas_gateway.modules.safety.refusal import (
+    build_refusal_completion,
+    iter_refusal_sse_frames,
+    summarize_safety_action,
+)
 from maas_gateway.modules.safety.schemas import (
     ContentModerationAction,
     ModerationCategory,
     PiiAction,
     PiiType,
     PromptInjectionAction,
+    RefusalMode,
     SafetyEvent,
     SafetyPolicy,
     SafetyStage,
@@ -51,6 +57,7 @@ __all__ = [
     "PreCallResult",
     "PromptInjectionAction",
     "PromptInjectionChecker",
+    "RefusalMode",
     "RuleBasedInjectionClassifier",
     "SafetyChecker",
     "SafetyContext",
@@ -59,7 +66,10 @@ __all__ = [
     "SafetyService",
     "SafetyStage",
     "StreamPiiRestorer",
+    "build_refusal_completion",
+    "iter_refusal_sse_frames",
     "mask_pii_value",
     "restore_pii_placeholders",
     "restore_sse_frame_pii",
+    "summarize_safety_action",
 ]
