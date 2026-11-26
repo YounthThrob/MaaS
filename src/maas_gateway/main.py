@@ -24,6 +24,7 @@ from maas_gateway.modules.gateway import (
     InMemorySlidingWindowRateLimiter,
     VirtualKeyCache,
 )
+from maas_gateway.modules.observability import ObservabilityService
 from maas_gateway.modules.registry import (
     HttpUpstreamProber,
     ModelHealthChecker,
@@ -101,6 +102,7 @@ def create_app(
             alert_notifier=alert_notifier,
             alert_thresholds=app_settings.billing_alert_thresholds,
         )
+        observability_service = ObservabilityService(session_factory, app_clock)
         router_service = RouterService(
             registry_service,
             policy_groups=app_settings.router_policy_groups,
@@ -113,6 +115,7 @@ def create_app(
             router=router_service,
             gateway=gateway_service,
             billing=billing_service,
+            observability=observability_service,
             stream_read_timeout=app_settings.upstream_stream_read_timeout,
             max_fallback_retries=app_settings.router_max_fallback_retries,
         )
@@ -141,15 +144,18 @@ def create_app(
             application.state.adapter_service = adapter_service
             application.state.router_service = router_service
             application.state.billing_service = billing_service
+            application.state.observability_service = observability_service
             application.state.chat_pipeline = chat_pipeline
             application.state.health_checker = health_checker
             application.state.started_at = app_clock.now()
             billing_service.start()
+            observability_service.start()
             if app_settings.healthcheck_enabled:
                 health_checker.start()
             yield
         finally:
             await health_checker.stop()
+            await observability_service.stop()
             await billing_service.stop()
             await http_client.aclose()
             await engine.dispose()

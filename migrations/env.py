@@ -12,6 +12,7 @@ from maas_gateway.core.config import Settings
 from maas_gateway.core.db import Base, _ensure_sqlite_parent_dir
 from maas_gateway.modules.billing import models as _billing_models  # noqa: F401
 from maas_gateway.modules.gateway import models as _gateway_models  # noqa: F401
+from maas_gateway.modules.observability import models as _observability_models  # noqa: F401
 from maas_gateway.modules.registry import models as _registry_models  # noqa: F401
 
 config = context.config

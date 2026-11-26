@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 
 from maas_gateway.core.errors import (
+    MaasError,
     StreamingNotSupportedError,
     UpstreamBadRequestError,
     UpstreamError,
@@ -36,6 +37,11 @@ from maas_gateway.modules.gateway import (
     GatewayService,
     RateLimitReservation,
     estimate_text_tokens,
+)
+from maas_gateway.modules.observability import (
+    ObservabilityService,
+    RequestTraceInput,
+    compute_tpot_ms,
 )
 from maas_gateway.modules.registry import DeploymentType, ModelRecord, RegistryService
 from maas_gateway.modules.router import (
@@ -138,6 +144,7 @@ class ChatPipeline:
         router: RouterService | None = None,
         gateway: GatewayService | None = None,
         billing: BillingService | None = None,
+        observability: ObservabilityService | None = None,
         stream_read_timeout: float = 120.0,
         max_fallback_retries: int = 2,
         on_stream_complete: Callable[[StreamUsageSummary], None] | None = None,
@@ -148,6 +155,7 @@ class ChatPipeline:
         self._http_client = http_client
         self._gateway = gateway
         self._billing = billing
+        self._observability = observability
         self._stream_read_timeout = stream_read_timeout
         self._max_fallback_retries = max(0, max_fallback_retries)
         self._on_stream_complete = on_stream_complete
@@ -228,6 +236,8 @@ class ChatPipeline:
         trace_id: str | None = None,
     ) -> ChatPipelineResult:
         """Execute non-streaming chat completion for an authenticated virtual key."""
+        req_start = time.perf_counter()
+        resolved_trace_id = trace_id or uuid4().hex
         decision = self._route_request(request, auth, scene=scene, route_intent=route_intent)
         if request.stream:
             raise StreamingNotSupportedError(
@@ -242,6 +252,8 @@ class ChatPipeline:
         last_error: Exception | None = None
         selected_model = decision.selected_model
         chat_response: ChatCompletionResponse | None = None
+        gateway_overhead_ms = round((time.perf_counter() - req_start) * 1000, 3)
+        llm_elapsed_ms = 0.0
 
         try:
             for idx, candidate in enumerate(candidates):
@@ -326,10 +338,8 @@ class ChatPipeline:
                     raise last_error
 
                 self._raise_for_upstream_status(resp, candidate.model_id)
-                self._router.record_ttft(
-                    candidate.model_id,
-                    (time.perf_counter() - upstream_start) * 1000,
-                )
+                llm_elapsed_ms = round((time.perf_counter() - upstream_start) * 1000, 3)
+                self._router.record_ttft(candidate.model_id, llm_elapsed_ms)
 
                 try:
                     raw_body = resp.json()
@@ -351,9 +361,28 @@ class ChatPipeline:
 
             if chat_response is None:
                 raise last_error or UpstreamError("Upstream inference request failed")
-        except Exception:
+        except Exception as exc:
             if self._gateway is not None:
                 await self._gateway.release_token_reservation(reservation)
+            if self._observability is not None:
+                status_code = exc.http_status if isinstance(exc, MaasError) else 500
+                error_code = exc.code if isinstance(exc, MaasError) else type(exc).__name__
+                self._observability.enqueue_trace(
+                    RequestTraceInput(
+                        trace_id=resolved_trace_id,
+                        tenant_id=auth.tenant_id,
+                        key_id=auth.key_id,
+                        requested_model=request.model,
+                        selected_model=selected_model.model_id,
+                        route_reason=decision.reason.model_dump(exclude_none=True),
+                        fallback_used=len(attempts) > 0,
+                        fallback_attempts=[a.model_dump() for a in attempts],
+                        gateway_overhead_ms=gateway_overhead_ms,
+                        total_latency_ms=round((time.perf_counter() - req_start) * 1000, 3),
+                        status_code=status_code,
+                        error_type=error_code,
+                    )
+                )
             raise
 
         if chat_response.usage is not None:
@@ -399,6 +428,31 @@ class ChatPipeline:
 
         fallback_used = len(attempts) > 0
         final_decision = _with_selected_model(decision, selected_model)
+        if self._observability is not None:
+            total_latency_ms = round((time.perf_counter() - req_start) * 1000, 3)
+            self._observability.enqueue_trace(
+                RequestTraceInput(
+                    trace_id=resolved_trace_id,
+                    tenant_id=auth.tenant_id,
+                    key_id=auth.key_id,
+                    requested_model=request.model,
+                    selected_model=selected_model.model_id,
+                    route_reason=final_decision.reason.model_dump(exclude_none=True),
+                    fallback_used=fallback_used,
+                    fallback_attempts=[a.model_dump() for a in attempts],
+                    gateway_overhead_ms=gateway_overhead_ms,
+                    ttft_ms=llm_elapsed_ms,
+                    tpot_ms=compute_tpot_ms(
+                        total_llm_ms=llm_elapsed_ms,
+                        ttft_ms=llm_elapsed_ms,
+                        completion_tokens=completion_tokens,
+                    ),
+                    total_latency_ms=total_latency_ms,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    status_code=200,
+                )
+            )
         return ChatPipelineResult(
             response=chat_response,
             headers=_build_maas_headers(final_decision, fallback_used=fallback_used),
@@ -418,6 +472,8 @@ class ChatPipeline:
         on_complete: Callable[[StreamUsageSummary], None] | None = None,
     ) -> ChatStreamResult:
         """Establish upstream SSE stream first, then yield zero-buffer normalized frames."""
+        req_start = time.perf_counter()
+        resolved_trace_id = trace_id or uuid4().hex
         decision = self._route_request(request, auth, scene=scene, route_intent=route_intent)
         model = decision.selected_model
         if not model.capabilities.streaming:
@@ -426,6 +482,7 @@ class ChatPipeline:
             await self._billing.check_budget(auth)
 
         reservation = await self._reserve_rate_limit(request, auth)
+        gateway_overhead_ms = round((time.perf_counter() - req_start) * 1000, 3)
         candidates = decision.candidates[: 1 + self._max_fallback_retries]
         attempts: list[FallbackAttempt] = []
         last_error: Exception | None = None
@@ -556,19 +613,18 @@ class ChatPipeline:
             exact_usage: UsageInfo | None = None
             delta_chars = 0
             cancelled = False
-            ttft_recorded = False
+            ttft_ms: float | None = None
+            stream_error_type: str | None = None
+            stream_status_code = 200
             try:
                 async for raw_data in iter_sse_frames(upstream_resp.aiter_lines()):
                     if is_disconnected is not None and await is_disconnected():
                         cancelled = True
                         break
                     chunk = adapter.normalize_stream_chunk(raw_data, model)
-                    if not ttft_recorded and not chunk.is_done:
-                        ttft_recorded = True
-                        self._router.record_ttft(
-                            model.model_id,
-                            (time.perf_counter() - upstream_start) * 1000,
-                        )
+                    if ttft_ms is None and not chunk.is_done:
+                        ttft_ms = round((time.perf_counter() - upstream_start) * 1000, 3)
+                        self._router.record_ttft(model.model_id, ttft_ms)
                     delta_chars += chunk.delta_chars
                     if chunk.usage is not None:
                         exact_usage = chunk.usage
@@ -579,9 +635,13 @@ class ChatPipeline:
                 cancelled = True
                 raise
             except httpx.TimeoutException:
+                stream_status_code = 504
+                stream_error_type = "upstream_timeout"
                 self._logger.warning("upstream_mid_stream_timeout", model_id=model.model_id)
                 yield encode_sse_error(UpstreamTimeoutError("Upstream inference stream timed out"))
             except httpx.HTTPError as exc:
+                stream_status_code = 502
+                stream_error_type = "upstream_error"
                 self._logger.warning(
                     "upstream_mid_stream_error",
                     model_id=model.model_id,
@@ -616,7 +676,7 @@ class ChatPipeline:
                 if self._billing is not None:
                     self._billing.enqueue_usage(
                         UsageRecordInput(
-                            trace_id=trace_id or uuid4().hex,
+                            trace_id=resolved_trace_id,
                             tenant_id=auth.tenant_id,
                             cost_center_id=auth.cost_center_id,
                             key_id=auth.key_id,
@@ -629,6 +689,34 @@ class ChatPipeline:
                             is_estimated=summary.is_estimated,
                             cost_center_monthly_budget=auth.cost_center_monthly_budget,
                             cost_center_alert_thresholds=auth.cost_center_alert_thresholds,
+                        )
+                    )
+                if self._observability is not None:
+                    now_pc = time.perf_counter()
+                    total_llm_ms = round((now_pc - upstream_start) * 1000, 3)
+                    eff_ttft = ttft_ms if ttft_ms is not None else total_llm_ms
+                    self._observability.enqueue_trace(
+                        RequestTraceInput(
+                            trace_id=resolved_trace_id,
+                            tenant_id=auth.tenant_id,
+                            key_id=auth.key_id,
+                            requested_model=request.model,
+                            selected_model=model.model_id,
+                            route_reason=final_decision.reason.model_dump(exclude_none=True),
+                            fallback_used=fallback_used,
+                            fallback_attempts=[a.model_dump() for a in attempts],
+                            gateway_overhead_ms=gateway_overhead_ms,
+                            ttft_ms=eff_ttft,
+                            tpot_ms=compute_tpot_ms(
+                                total_llm_ms=total_llm_ms,
+                                ttft_ms=eff_ttft,
+                                completion_tokens=summary.completion_tokens,
+                            ),
+                            total_latency_ms=round((now_pc - req_start) * 1000, 3),
+                            prompt_tokens=summary.prompt_tokens,
+                            completion_tokens=summary.completion_tokens,
+                            status_code=stream_status_code,
+                            error_type=stream_error_type,
                         )
                     )
                 if on_complete is not None:

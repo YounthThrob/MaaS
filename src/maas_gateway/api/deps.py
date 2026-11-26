@@ -11,6 +11,7 @@ from maas_gateway.core.logging import get_logger
 from maas_gateway.core.security import verify_secret_token
 from maas_gateway.modules.billing import BillingService
 from maas_gateway.modules.gateway import AuthContext, GatewayService
+from maas_gateway.modules.observability import ObservabilityService
 from maas_gateway.modules.registry import ModelHealthChecker, RegistryService
 from maas_gateway.modules.router import RouterService
 from maas_gateway.pipeline import ChatPipeline
@@ -85,6 +86,11 @@ def get_router_service(request: Request) -> RouterService:
 def get_billing_service(request: Request) -> BillingService:
     """Return the singleton BillingService mounted on app.state."""
     return cast(BillingService, request.app.state.billing_service)
+
+
+def get_observability_service(request: Request) -> ObservabilityService:
+    """Return the singleton ObservabilityService mounted on app.state."""
+    return cast(ObservabilityService, request.app.state.observability_service)
 
 
 async def authenticate_virtual_key(request: Request) -> AuthContext:
