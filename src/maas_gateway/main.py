@@ -88,6 +88,7 @@ def create_app(
                 validate_output=app_settings.adapter_validate_structured_output,
                 vllm_guided_decoding_mode=app_settings.adapter_vllm_guided_decoding_mode,
             ),
+            reasoning_mode=app_settings.adapter_reasoning_mode,
         )
         alert_notifier = (
             HttpWebhookNotifier(

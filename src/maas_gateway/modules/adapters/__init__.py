@@ -4,6 +4,11 @@ from maas_gateway.modules.adapters.base import ChatAdapter
 from maas_gateway.modules.adapters.openai_compat import OpenAICompatibleAdapter
 from maas_gateway.modules.adapters.prompt import PromptNormalizer
 from maas_gateway.modules.adapters.qwen import QwenAdapter
+from maas_gateway.modules.adapters.reasoning import (
+    ReasoningMode,
+    ReasoningStreamParser,
+    normalize_reasoning_message,
+)
 from maas_gateway.modules.adapters.schemas import (
     AdapterContext,
     ChatChoice,
@@ -45,6 +50,8 @@ __all__ = [
     "OpenAICompatibleAdapter",
     "PromptNormalizer",
     "QwenAdapter",
+    "ReasoningMode",
+    "ReasoningStreamParser",
     "ResponseFormat",
     "StreamUsageSummary",
     "StructuredOutputConfig",
@@ -54,4 +61,5 @@ __all__ = [
     "ToolDefinition",
     "UpstreamRequest",
     "UsageInfo",
+    "normalize_reasoning_message",
 ]

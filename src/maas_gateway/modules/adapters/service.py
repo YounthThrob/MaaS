@@ -8,6 +8,7 @@ from maas_gateway.modules.adapters.base import ChatAdapter
 from maas_gateway.modules.adapters.openai_compat import OpenAICompatibleAdapter
 from maas_gateway.modules.adapters.prompt import PromptNormalizer
 from maas_gateway.modules.adapters.qwen import QwenAdapter
+from maas_gateway.modules.adapters.reasoning import ReasoningMode, ReasoningStreamParser
 from maas_gateway.modules.adapters.structured_output import StructuredOutputConfig
 from maas_gateway.modules.adapters.tools import ToolCallAdapter
 from maas_gateway.modules.registry import ModelRecord, ProviderType
@@ -22,8 +23,10 @@ class AdapterService:
         scene_prompts: Mapping[str, str] | None = None,
         tool_call_fallback_mode: Literal["error", "prompt_json"] = "error",
         structured_output_config: StructuredOutputConfig | None = None,
+        reasoning_mode: ReasoningMode = "separate",
     ) -> None:
         self._tool_call_fallback_mode: Literal["error", "prompt_json"] = tool_call_fallback_mode
+        self._reasoning_mode: ReasoningMode = reasoning_mode
         prompt_normalizer = PromptNormalizer(scene_prompts)
         tool_adapter = ToolCallAdapter()
         so_config = structured_output_config or StructuredOutputConfig()
@@ -32,11 +35,13 @@ class AdapterService:
             prompt_normalizer=prompt_normalizer,
             tool_adapter=tool_adapter,
             structured_output_config=so_config,
+            reasoning_mode=reasoning_mode,
         )
         self._qwen_adapter = QwenAdapter(
             prompt_normalizer=prompt_normalizer,
             tool_adapter=tool_adapter,
             structured_output_config=so_config,
+            reasoning_mode=reasoning_mode,
         )
         self._adapters: dict[str, ChatAdapter] = {
             ProviderType.VLLM.value: openai_compat,
@@ -51,6 +56,10 @@ class AdapterService:
     def default_tool_fallback_mode(self) -> Literal["error", "prompt_json"]:
         """Return configured default fallback mode for tool_calling=false models."""
         return self._tool_call_fallback_mode
+
+    def create_reasoning_stream_parser(self) -> ReasoningStreamParser:
+        """Create a fresh per-stream ReasoningStreamParser for SSE normalization."""
+        return ReasoningStreamParser(mode=self._reasoning_mode)
 
     def register(self, provider: str, adapter: ChatAdapter) -> None:
         """Register or override a ChatAdapter for a provider identifier."""

@@ -8,6 +8,11 @@ from pydantic import ValidationError
 from maas_gateway.core.errors import UpstreamError
 from maas_gateway.core.logging import get_logger
 from maas_gateway.modules.adapters.prompt import PromptNormalizer
+from maas_gateway.modules.adapters.reasoning import (
+    ReasoningMode,
+    ReasoningStreamParser,
+    normalize_reasoning_message,
+)
 from maas_gateway.modules.adapters.schemas import (
     AdapterContext,
     ChatCompletionRequest,
@@ -38,12 +43,14 @@ class OpenAICompatibleAdapter:
         prompt_normalizer: PromptNormalizer | None = None,
         tool_adapter: ToolCallAdapter | None = None,
         structured_output_config: StructuredOutputConfig | None = None,
+        reasoning_mode: ReasoningMode = "separate",
         map_developer_to_system: bool | None = None,
         merge_system_messages: bool = False,
     ) -> None:
         self._prompt_normalizer = prompt_normalizer or PromptNormalizer()
         self._tool_adapter = tool_adapter or ToolCallAdapter()
         self._structured_output_config = structured_output_config or StructuredOutputConfig()
+        self._reasoning_mode: ReasoningMode = reasoning_mode
         self._map_developer_to_system = map_developer_to_system
         self._merge_system_messages = merge_system_messages
 
@@ -121,6 +128,14 @@ class OpenAICompatibleAdapter:
             raw_body,
             fallback_active=fallback_active,
         )
+        choices = normalized.get("choices")
+        if isinstance(choices, list) and self._reasoning_mode != "passthrough":
+            for choice in choices:
+                if isinstance(choice, dict) and isinstance(choice.get("message"), dict):
+                    choice["message"] = normalize_reasoning_message(
+                        choice["message"],
+                        mode=self._reasoning_mode,
+                    )
         normalized["model"] = model.model_id
         try:
             response = ChatCompletionResponse.model_validate(normalized)
@@ -143,8 +158,10 @@ class OpenAICompatibleAdapter:
         self,
         raw_data: str,
         model: ModelRecord,
+        *,
+        reasoning_parser: ReasoningStreamParser | None = None,
     ) -> NormalizedStreamChunk:
-        """Normalize an SSE data payload: rewrite model_id, extract usage & delta char count."""
+        """Normalize an SSE data payload: rewrite model_id, reasoning tags, usage & delta chars."""
         stripped = raw_data.strip()
         if stripped == "[DONE]":
             return NormalizedStreamChunk(
@@ -180,6 +197,23 @@ class OpenAICompatibleAdapter:
                 delta = choice.get("delta")
                 if not isinstance(delta, dict):
                     continue
+                if reasoning_parser is not None and reasoning_parser.mode != "passthrough":
+                    raw_c = delta.get("content") if isinstance(delta.get("content"), str) else None
+                    raw_r = (
+                        delta.get("reasoning_content")
+                        if isinstance(delta.get("reasoning_content"), str)
+                        else None
+                    )
+                    if raw_c is not None or raw_r is not None:
+                        norm_c, norm_r = reasoning_parser.feed(raw_c, raw_r)
+                        if norm_c is not None:
+                            delta["content"] = norm_c
+                        else:
+                            delta.pop("content", None)
+                        if norm_r is not None:
+                            delta["reasoning_content"] = norm_r
+                        else:
+                            delta.pop("reasoning_content", None)
                 content = delta.get("content")
                 if isinstance(content, str):
                     delta_chars += len(content)

@@ -2,6 +2,7 @@
 
 from typing import Any, Protocol
 
+from maas_gateway.modules.adapters.reasoning import ReasoningStreamParser
 from maas_gateway.modules.adapters.schemas import (
     AdapterContext,
     ChatCompletionRequest,
@@ -41,6 +42,8 @@ class ChatAdapter(Protocol):
         self,
         raw_data: str,
         model: ModelRecord,
+        *,
+        reasoning_parser: ReasoningStreamParser | None = None,
     ) -> NormalizedStreamChunk:
         """Normalize a single upstream SSE data payload into a downstream SSE frame."""
         ...

@@ -127,6 +127,10 @@ class Settings(BaseSettings):
         default="response_format",
         description="vLLM structured output mode: response_format (v0.6+) or guided_json",
     )
+    adapter_reasoning_mode: Literal["separate", "strip", "passthrough"] = Field(
+        default="separate",
+        description="Reasoning content handling: separate | strip | passthrough (ADP-05)",
+    )
 
     healthcheck_enabled: bool = Field(
         default=True,

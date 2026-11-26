@@ -616,12 +616,17 @@ class ChatPipeline:
             ttft_ms: float | None = None
             stream_error_type: str | None = None
             stream_status_code = 200
+            reasoning_parser = self._adapters.create_reasoning_stream_parser()
             try:
                 async for raw_data in iter_sse_frames(upstream_resp.aiter_lines()):
                     if is_disconnected is not None and await is_disconnected():
                         cancelled = True
                         break
-                    chunk = adapter.normalize_stream_chunk(raw_data, model)
+                    chunk = adapter.normalize_stream_chunk(
+                        raw_data,
+                        model,
+                        reasoning_parser=reasoning_parser,
+                    )
                     if ttft_ms is None and not chunk.is_done:
                         ttft_ms = round((time.perf_counter() - upstream_start) * 1000, 3)
                         self._router.record_ttft(model.model_id, ttft_ms)
