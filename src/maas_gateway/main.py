@@ -18,11 +18,14 @@ from maas_gateway.core.config import Settings
 from maas_gateway.core.db import create_engine_and_sessionmaker
 from maas_gateway.core.errors import register_exception_handlers
 from maas_gateway.core.logging import configure_logging
+from maas_gateway.core.redis import close_redis_client, create_redis_client
 from maas_gateway.modules.adapters import AdapterService, StructuredOutputConfig
 from maas_gateway.modules.billing import BillingService, HttpWebhookNotifier
 from maas_gateway.modules.gateway import (
     GatewayService,
     InMemorySlidingWindowRateLimiter,
+    RateLimiter,
+    RedisSlidingWindowRateLimiter,
     VirtualKeyCache,
 )
 from maas_gateway.modules.observability import (
@@ -63,10 +66,26 @@ def create_app(
             ttl_seconds=app_settings.auth_cache_ttl_seconds,
             max_size=app_settings.auth_cache_max_size,
         )
-        rate_limiter = InMemorySlidingWindowRateLimiter(
-            app_clock,
-            window_seconds=app_settings.rate_limit_window_seconds,
+        redis_client = None
+        use_redis = app_settings.rate_limit_backend == "redis" or (
+            app_settings.rate_limit_backend == "auto" and bool(app_settings.redis_url)
         )
+        if use_redis:
+            if not app_settings.redis_url:
+                raise ValueError(
+                    "MAAS_REDIS_URL must be configured when MAAS_RATE_LIMIT_BACKEND=redis"
+                )
+            redis_client = create_redis_client(app_settings.redis_url)
+            rate_limiter: RateLimiter = RedisSlidingWindowRateLimiter(
+                redis_client,
+                app_clock,
+                window_seconds=app_settings.rate_limit_window_seconds,
+            )
+        else:
+            rate_limiter = InMemorySlidingWindowRateLimiter(
+                app_clock,
+                window_seconds=app_settings.rate_limit_window_seconds,
+            )
         gateway_service = GatewayService(
             session_factory,
             app_clock,
@@ -190,6 +209,8 @@ def create_app(
                 await registry_service.refresh_snapshot()
             application.state.registry_service = registry_service
             application.state.auth_cache = auth_cache
+            application.state.redis_client = redis_client
+            application.state.rate_limiter = rate_limiter
             application.state.gateway_service = gateway_service
             application.state.http_client = http_client
             application.state.adapter_service = adapter_service
@@ -210,6 +231,7 @@ def create_app(
             await observability_service.stop()
             await billing_service.stop()
             await http_client.aclose()
+            await close_redis_client(redis_client)
             await engine.dispose()
 
     application = FastAPI(

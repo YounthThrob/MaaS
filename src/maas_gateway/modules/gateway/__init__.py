@@ -6,6 +6,7 @@ from maas_gateway.modules.gateway.rate_limiter import (
     RateLimitDecision,
     RateLimiter,
     RateLimitReservation,
+    RedisSlidingWindowRateLimiter,
     estimate_request_tokens,
     estimate_text_tokens,
 )
@@ -42,6 +43,7 @@ __all__ = [
     "RateLimitDecision",
     "RateLimitReservation",
     "RateLimiter",
+    "RedisSlidingWindowRateLimiter",
     "TenantCreateRequest",
     "TenantListResponse",
     "TenantResponse",

@@ -33,7 +33,7 @@ def test_gw04_rate_limit_settings_defaults_override_and_invalid_backend(
 ) -> None:
     """GW-04: Verify MAAS_RATE_LIMIT_* defaults, env overrides, and invalid backend rejection."""
     defaults = Settings(_env_file=None)  # type: ignore[call-arg]
-    assert defaults.rate_limit_backend == "memory"
+    assert defaults.rate_limit_backend == "auto"
     assert defaults.rate_limit_window_seconds == 60
     assert defaults.default_rpm_limit is None
     assert defaults.default_tpm_limit is None

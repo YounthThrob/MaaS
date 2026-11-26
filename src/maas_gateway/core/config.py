@@ -91,9 +91,9 @@ class Settings(BaseSettings):
         description="Upstream httpx max keepalive connections",
     )
 
-    rate_limit_backend: Literal["memory"] = Field(
-        default="memory",
-        description="Rate limiter backend implementation",
+    rate_limit_backend: Literal["memory", "redis", "auto"] = Field(
+        default="auto",
+        description="Rate limiter backend: auto (Redis when MAAS_REDIS_URL set) | memory | redis",
     )
     rate_limit_window_seconds: int = Field(
         default=60,
