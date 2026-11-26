@@ -25,7 +25,13 @@ from maas_gateway.modules.gateway import (
     InMemorySlidingWindowRateLimiter,
     VirtualKeyCache,
 )
-from maas_gateway.modules.observability import MaasMetrics, ObservabilityService
+from maas_gateway.modules.observability import (
+    LangfuseTraceExporter,
+    MaasMetrics,
+    ObservabilityService,
+    OtlpHttpTraceExporter,
+    TraceExporter,
+)
 from maas_gateway.modules.registry import (
     HttpUpstreamProber,
     ModelHealthChecker,
@@ -106,10 +112,35 @@ def create_app(
             alert_notifier=alert_notifier,
             alert_thresholds=app_settings.billing_alert_thresholds,
         )
+        trace_exporters: list[TraceExporter] = []
+        if app_settings.obs_otlp_endpoint:
+            trace_exporters.append(
+                OtlpHttpTraceExporter(
+                    http_client,
+                    app_settings.obs_otlp_endpoint,
+                    api_key=app_settings.obs_otlp_api_key.get_secret_value(),
+                    timeout_seconds=app_settings.obs_exporter_timeout_seconds,
+                )
+            )
+        if (
+            app_settings.obs_langfuse_host
+            and app_settings.obs_langfuse_public_key
+            and app_settings.obs_langfuse_secret_key.get_secret_value()
+        ):
+            trace_exporters.append(
+                LangfuseTraceExporter(
+                    http_client,
+                    app_settings.obs_langfuse_host,
+                    public_key=app_settings.obs_langfuse_public_key,
+                    secret_key=app_settings.obs_langfuse_secret_key.get_secret_value(),
+                    timeout_seconds=app_settings.obs_exporter_timeout_seconds,
+                )
+            )
         observability_service = ObservabilityService(
             session_factory,
             app_clock,
             metrics=app_metrics,
+            exporters=trace_exporters,
         )
         router_service = RouterService(
             registry_service,

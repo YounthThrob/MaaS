@@ -204,3 +204,29 @@ class Settings(BaseSettings):
         default=True,
         description="Allow traffic when external moderation hook fails or times out",
     )
+
+    obs_otlp_endpoint: str = Field(
+        default="",
+        description="Optional OpenTelemetry OTLP/HTTP trace collector endpoint (OBS-05)",
+    )
+    obs_otlp_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="Optional Bearer token for OTLP/HTTP trace collector",
+    )
+    obs_langfuse_host: str = Field(
+        default="",
+        description="Optional Langfuse host URL for async trace export (OBS-05)",
+    )
+    obs_langfuse_public_key: str = Field(
+        default="",
+        description="Langfuse public key for Basic Auth",
+    )
+    obs_langfuse_secret_key: SecretStr = Field(
+        default=SecretStr(""),
+        description="Langfuse secret key for Basic Auth",
+    )
+    obs_exporter_timeout_seconds: float = Field(
+        default=5.0,
+        gt=0,
+        description="HTTP timeout in seconds for external trace exporters",
+    )
