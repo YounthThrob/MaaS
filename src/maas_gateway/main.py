@@ -6,6 +6,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from maas_gateway import __version__
 from maas_gateway.api.admin import admin_router
@@ -250,6 +251,22 @@ def create_app(
     application.state.started_at = app_clock.now()
 
     application.add_middleware(TraceIdMiddleware)
+    if app_settings.cors_allow_origins:
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=app_settings.cors_allow_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+            expose_headers=[
+                "X-Maas-Trace-Id",
+                "X-Maas-Model-Used",
+                "X-Maas-Route-Reason",
+                "X-Maas-Fallback-Used",
+                "X-Maas-Safety-Action",
+                "Retry-After",
+            ],
+        )
     register_exception_handlers(application)
     application.include_router(health_router)
     application.include_router(metrics_router)

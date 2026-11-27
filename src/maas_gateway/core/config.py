@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     host: str = Field(default="0.0.0.0", description="Bind host")  # noqa: S104
     port: int = Field(default=8080, ge=1, le=65535, description="Bind port")
     log_level: str = Field(default="INFO", description="Logging level")
+    cors_allow_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"],
+        description="Allowed CORS origins for browser admin console access",
+    )
 
     database_url: str = Field(
         default="sqlite+aiosqlite:///./data/maas.db",
