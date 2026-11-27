@@ -112,9 +112,6 @@ export function Login() {
             <br />
             可控、可见、可追溯
           </h1>
-          <p className="m-0 max-w-[540px] text-[16px] leading-[1.8] text-[#aeb4c2]">
-            统一管理私有 GPU 与云模型 API，在一个控制台内完成路由、成本、安全和全链路观测。
-          </p>
         </div>
 
         {/* Pipeline Orbit Visual */}
@@ -244,17 +241,6 @@ export function Login() {
             使用管理员账号登录控制台
           </p>
 
-          <div className="mb-[22px] flex items-center gap-[9px] rounded-[8px] border border-[#dfddff] bg-[#f4f3ff] px-3 py-2.5">
-            <span className="grid size-[19px] shrink-0 place-items-center rounded-full bg-[#dedcff] text-[12px] font-extrabold text-[#5551c8]">
-              i
-            </span>
-            <p className="m-0 text-[12px] leading-[1.5] text-[#626080]">
-              <strong>短期会话认证</strong> · 通过{" "}
-              <code className="font-mono text-[11px]">POST /admin/v1/auth/login</code>{" "}
-              签发可撤销的短期会话令牌，与数据面 Key 完全隔离。
-            </p>
-          </div>
-
           <form onSubmit={(e) => void handleSubmit(e)} noValidate>
             <label
               className="mb-[7px] block text-[13px] font-bold text-[#4e5462]"
@@ -334,9 +320,6 @@ export function Login() {
                 {showPassword ? "隐藏" : "显示"}
               </button>
             </div>
-            <p className="mt-[7px] text-[11px] leading-[1.5] text-[#999faa]">
-              初始管理员：admin · 默认密码：admin123（可在 .env 中修改）
-            </p>
             {passwordError && (
               <p role="alert" className="mt-1.5 text-[11px] text-[#ca4d58]">
                 {passwordError}

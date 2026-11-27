@@ -136,7 +136,7 @@ export function Routing() {
             <div>
               <h2 className="font-mono text-lg font-semibold">X-Maas-SLA: {activeSla}</h2>
               <p className="mt-0.5 text-[11px] text-muted-foreground">
-                通过 PUT /admin/v1/policies/routing 热加载至 RouterService
+                修改权重后保存即可实时生效
               </p>
             </div>
             <Pill tone="success">实时生效</Pill>

@@ -199,7 +199,7 @@ export function Billing() {
 
       <Panel
         title="按模型汇总"
-        subtitle="来自 /admin/v1/billing/summary?group_by=model"
+        subtitle="按模型统计 Token 与费用"
         action={<strong className="font-mono text-[13px]">累计 ¥{totalCost.toFixed(6)}</strong>}
         bodyClassName="pt-2"
       >
@@ -242,7 +242,7 @@ export function Billing() {
       </Panel>
 
       <div className="mt-4">
-        <Panel title="最近计量流水" subtitle="来自 /admin/v1/billing/ledger" bodyClassName="pt-2">
+        <Panel title="最近计量流水" subtitle="最新计费明细记录" bodyClassName="pt-2">
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
