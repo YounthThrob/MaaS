@@ -163,15 +163,15 @@ export function TraceDrawer() {
 
             {trace.fallback_attempts.length > 0 && (
               <>
-                <h3 className="mt-3 mb-2 text-xs font-semibold">Fallback 重试记录</h3>
-                <pre className="overflow-auto rounded-lg bg-muted p-3 font-mono text-[10px]">
+                <h3 className="mt-3 mb-2 shrink-0 text-xs font-semibold">Fallback 重试记录</h3>
+                <pre className="shrink-0 overflow-x-auto rounded-lg bg-muted p-3 font-mono text-[10px]">
                   {JSON.stringify(trace.fallback_attempts, null, 2)}
                 </pre>
               </>
             )}
 
-            <h3 className="mt-4 mb-2 text-xs font-semibold">Route reason</h3>
-            <pre className="overflow-auto rounded-lg bg-ink-900 p-3.5 font-mono text-[10px] leading-[1.65] text-[#ced6e4]">
+            <h3 className="mt-4 mb-2 shrink-0 text-xs font-semibold">Route reason</h3>
+            <pre className="shrink-0 overflow-x-auto rounded-lg bg-ink-900 p-3.5 font-mono text-[10px] leading-[1.65] text-[#ced6e4]">
               {JSON.stringify(trace.route_reason ?? {}, null, 2)}
             </pre>
           </>

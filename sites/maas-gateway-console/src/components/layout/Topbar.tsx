@@ -45,7 +45,7 @@ export function Topbar() {
             placeholder="搜索模型、Trace ID"
             className="w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
           />
-          <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          <kbd className="shrink-0 whitespace-nowrap rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
             ⌘ K
           </kbd>
         </label>
