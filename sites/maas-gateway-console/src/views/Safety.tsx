@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import { ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { PageHeader } from "@/components/presentational"
 import {
   Select,
@@ -92,12 +93,16 @@ export function Safety() {
       ].filter(Boolean).length
     : 0
 
+  const safetyScore = policy
+    ? 60 + enabledCount * 10 + (policy.refusal_mode === "strict" ? 2 : 0)
+    : 92
+
   return (
     <>
       <PageHeader
         eyebrow="SAFETY LAYER · SAF-01—05"
         title="安全策略"
-        desc="按租户配置 PII 脱敏、提示注入防御、内容安全审核与分级拒答模式。"
+        desc="配置调用前后双阶段审查、PII 脱敏与注入检测。"
         actions={
           <div className="flex items-center gap-2">
             <Select value={tenantId} onValueChange={setTenantId}>
@@ -135,12 +140,12 @@ export function Safety() {
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
           <div className="rounded-xl bg-gradient-to-br from-ink-900 to-ink-700 p-6 text-white">
             <ShieldCheck className="size-9 text-[#7e79f5]" strokeWidth={1.5} />
-            <small className="mt-6 block text-[11px] text-[#aeb4c1]">已启用护栏项</small>
+            <small className="mt-6 block text-[11px] text-[#aeb4c1]">安全评分</small>
             <strong className="block font-mono text-[46px] leading-none">
-              {enabledCount}/3
+              {safetyScore}
             </strong>
             <p className="mt-2 text-[11px] text-[#9ea5b3]">
-              拒答模式：{policy.refusal_mode}
+              已启用 {enabledCount}/3 项护栏 · 拒答：{policy.refusal_mode}
             </p>
           </div>
 
@@ -151,9 +156,9 @@ export function Safety() {
                 PII
               </span>
               <div className="min-w-0 flex-1">
-                <strong className="block text-xs">中国 PII 敏感信息脱敏（SAF-02）</strong>
+                <strong className="block text-xs">中国常见 PII 检测（SAF-02）</strong>
                 <p className="mt-1 text-[10px] text-muted-foreground">
-                  手机号、18 位身份证、Luhn 银行卡、邮箱、IPv4（pseudonymize 支持响应前自动还原）
+                  手机号、身份证、银行卡、邮箱和 IPv4 地址（pseudonymize 支持响应前自动还原）
                 </p>
               </div>
               <Select
@@ -167,11 +172,21 @@ export function Safety() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="disabled">关闭 (disabled)</SelectItem>
+                  <SelectItem value="pseudonymize">可逆脱敏 (pseudonymize)</SelectItem>
                   <SelectItem value="mask">掩码 (mask)</SelectItem>
-                  <SelectItem value="pseudonymize">可逆占位 (pseudonymize)</SelectItem>
                   <SelectItem value="block">阻断 (block)</SelectItem>
                 </SelectContent>
               </Select>
+              <Switch
+                aria-label="启用 PII 检测"
+                checked={policy.pii_action !== "disabled"}
+                onCheckedChange={(checked) =>
+                  setPolicy({
+                    ...policy,
+                    pii_action: checked ? "pseudonymize" : "disabled",
+                  })
+                }
+              />
             </div>
 
             {/* Prompt Injection */}
@@ -182,7 +197,7 @@ export function Safety() {
               <div className="min-w-0 flex-1">
                 <strong className="block text-xs">提示注入检测（SAF-03）</strong>
                 <p className="mt-1 text-[10px] text-muted-foreground">
-                  中英文越狱、指令覆盖、系统提示套取规则打分（当前阈值 {policy.prompt_injection_threshold}）
+                  规则引擎 + 可扩展分类器，当前阈值 {policy.prompt_injection_threshold}
                 </p>
               </div>
               <Input
@@ -194,7 +209,10 @@ export function Safety() {
                 onChange={(e) =>
                   setPolicy({
                     ...policy,
-                    prompt_injection_threshold: Math.min(1, Math.max(0, Number(e.target.value) || 0)),
+                    prompt_injection_threshold: Math.min(
+                      1,
+                      Math.max(0, Number(e.target.value) || 0),
+                    ),
                   })
                 }
                 className="h-8 w-20 font-mono text-[11px]"
@@ -217,6 +235,16 @@ export function Safety() {
                   <SelectItem value="audit_only">仅审计 (audit_only)</SelectItem>
                 </SelectContent>
               </Select>
+              <Switch
+                aria-label="启用提示注入检测"
+                checked={policy.prompt_injection_action !== "disabled"}
+                onCheckedChange={(checked) =>
+                  setPolicy({
+                    ...policy,
+                    prompt_injection_action: checked ? "block" : "disabled",
+                  })
+                }
+              />
             </div>
 
             {/* Content Moderation */}
@@ -228,7 +256,7 @@ export function Safety() {
                 <div className="min-w-0 flex-1">
                   <strong className="block text-xs">内容安全审核（SAF-04）</strong>
                   <p className="mt-1 text-[10px] text-muted-foreground">
-                    Pre-call + Post-call 双阶段 Aho-Corasick 敏感词库与可选外部 HTTP Hook
+                    敏感词与 Guardrail Hook 双重检查（Pre-call + Post-call）
                   </p>
                 </div>
                 <Select
@@ -245,11 +273,21 @@ export function Safety() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="disabled">关闭 (disabled)</SelectItem>
+                    <SelectItem value="redact">脱敏放行 (redact)</SelectItem>
                     <SelectItem value="block">阻断 (block)</SelectItem>
-                    <SelectItem value="redact">脱敏替换 (redact)</SelectItem>
                     <SelectItem value="audit_only">仅审计 (audit_only)</SelectItem>
                   </SelectContent>
                 </Select>
+                <Switch
+                  aria-label="启用内容安全审核"
+                  checked={policy.content_moderation_action !== "disabled"}
+                  onCheckedChange={(checked) =>
+                    setPolicy({
+                      ...policy,
+                      content_moderation_action: checked ? "redact" : "disabled",
+                    })
+                  }
+                />
               </div>
               <Input
                 value={customWordsInput}

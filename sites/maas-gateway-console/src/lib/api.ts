@@ -2,6 +2,8 @@
 
 const STORAGE_API_BASE = "maas_console_api_base"
 const STORAGE_ADMIN_TOKEN = "maas_console_admin_token"
+const STORAGE_AUTH_SESSION = "maas_console_auth_session"
+const STORAGE_AUTH_USER = "maas_console_auth_user"
 
 export function getApiBase(): string {
   return window.localStorage.getItem(STORAGE_API_BASE) ?? ""
@@ -17,6 +19,39 @@ export function getAdminToken(): string {
 
 export function setAdminToken(token: string): void {
   window.localStorage.setItem(STORAGE_ADMIN_TOKEN, token.trim())
+}
+
+export function isAuthenticated(): boolean {
+  return (
+    window.localStorage.getItem(STORAGE_AUTH_SESSION) === "1" ||
+    window.sessionStorage.getItem(STORAGE_AUTH_SESSION) === "1"
+  )
+}
+
+export function setAuthenticated(remember: boolean, username = "林默"): void {
+  const displayName = username.trim() || "林默"
+  if (remember) {
+    window.localStorage.setItem(STORAGE_AUTH_SESSION, "1")
+    window.localStorage.setItem(STORAGE_AUTH_USER, displayName)
+    window.sessionStorage.removeItem(STORAGE_AUTH_SESSION)
+  } else {
+    window.sessionStorage.setItem(STORAGE_AUTH_SESSION, "1")
+    window.sessionStorage.setItem(STORAGE_AUTH_USER, displayName)
+    window.localStorage.removeItem(STORAGE_AUTH_SESSION)
+  }
+}
+
+export function getAuthUsername(): string {
+  return (
+    window.localStorage.getItem(STORAGE_AUTH_USER) ??
+    window.sessionStorage.getItem(STORAGE_AUTH_USER) ??
+    "林默"
+  )
+}
+
+export function clearAuth(): void {
+  window.localStorage.removeItem(STORAGE_AUTH_SESSION)
+  window.sessionStorage.removeItem(STORAGE_AUTH_SESSION)
 }
 
 export class ApiError extends Error {

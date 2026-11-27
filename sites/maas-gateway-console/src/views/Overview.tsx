@@ -5,6 +5,7 @@ import {
   Coins,
   Gauge,
   Hash,
+  MoreHorizontal,
   ShieldAlert,
   TrendingUp,
 } from "lucide-react"
@@ -16,10 +17,17 @@ import {
   Pill,
   type Tone,
 } from "@/components/presentational"
-import { RouteDonut } from "@/components/charts"
+import {
+  AreaTrend,
+  RouteDonut,
+  SparkBars,
+  SparkDonut,
+  SparkLine,
+} from "@/components/charts"
 import {
   api,
   ApiError,
+  getAuthUsername,
   type BillingSummaryItem,
   type CostCenterResponse,
   type HealthStatus,
@@ -43,6 +51,20 @@ const statusLabel: Record<HealthStatus, string> = {
 }
 
 const donutColors = ["#5754d6", "#64b692", "#e5a54b", "#8a72d4", "#dc6470"]
+const rangeOptions = ["24 小时", "7 天", "30 天"] as const
+type TrendRange = (typeof rangeOptions)[number]
+
+function getGreeting(): string {
+  const hour = new Date().getHours()
+  if (hour < 12) return "早上好"
+  if (hour < 18) return "下午好"
+  return "晚上好"
+}
+
+function formatTodayDate(): string {
+  const now = new Date()
+  return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`
+}
 
 function MetricShell({
   index,
@@ -52,6 +74,7 @@ function MetricShell({
   value,
   unit,
   sub,
+  visual,
 }: {
   index: number
   label: string
@@ -60,6 +83,7 @@ function MetricShell({
   value: string
   unit?: string
   sub: string
+  visual?: ReactNode
 }) {
   return (
     <article
@@ -76,7 +100,8 @@ function MetricShell({
         {value}
         {unit && <small className="ml-1 text-[13px] text-muted-foreground">{unit}</small>}
       </strong>
-      <p className="mt-1 text-[11px] text-muted-foreground">{sub}</p>
+      <p className="mt-1 max-w-[65%] truncate text-[11px] text-muted-foreground">{sub}</p>
+      {visual}
     </article>
   )
 }
@@ -90,32 +115,36 @@ export function Overview() {
   const [billing, setBilling] = useState<BillingSummaryItem[]>([])
   const [costCenters, setCostCenters] = useState<CostCenterResponse[]>([])
   const [traces, setTraces] = useState<RequestTraceRecord[]>([])
+  const [trendRange, setTrendRange] = useState<TrendRange>("24 小时")
 
-  const loadAll = useCallback(async (showToast = false) => {
-    setLoading(true)
-    setError(null)
-    try {
-      const [s, m, b, cc, tr] = await Promise.all([
-        api.getStatsOverview(),
-        api.listModels(50),
-        api.getBillingSummary("model"),
-        api.listCostCenters(50),
-        api.listTraces({ limit: 6 }),
-      ])
-      setStats(s)
-      setModels(m.data)
-      setBilling(b.data)
-      setCostCenters(cc.data)
-      setTraces(tr.data)
-      if (showToast) {
-        toast("数据已刷新", "全部实时控制面指标已同步")
+  const loadAll = useCallback(
+    async (showToast = false) => {
+      setLoading(true)
+      setError(null)
+      try {
+        const [s, m, b, cc, tr] = await Promise.all([
+          api.getStatsOverview(),
+          api.listModels(50),
+          api.getBillingSummary("model"),
+          api.listCostCenters(50),
+          api.listTraces({ limit: 6 }),
+        ])
+        setStats(s)
+        setModels(m.data)
+        setBilling(b.data)
+        setCostCenters(cc.data)
+        setTraces(tr.data)
+        if (showToast) {
+          toast("数据已刷新", "全部实时控制面指标已同步")
+        }
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "加载控制面总览失败")
+      } finally {
+        setLoading(false)
       }
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "加载控制面总览失败")
-    } finally {
-      setLoading(false)
-    }
-  }, [toast])
+    },
+    [toast],
+  )
 
   useEffect(() => {
     void loadAll(false)
@@ -125,6 +154,12 @@ export function Overview() {
     () => billing.reduce((acc, item) => acc + Number(item.total_cost), 0),
     [billing],
   )
+
+  const privateRatio = useMemo(() => {
+    if (models.length === 0) return 68
+    const priv = models.filter((m) => m.deployment_type === "private_gpu").length
+    return Math.round((priv / models.length) * 100)
+  }, [models])
 
   const warningCenter = useMemo(() => {
     for (const cc of costCenters) {
@@ -150,14 +185,31 @@ export function Overview() {
     ? stats.total_prompt_tokens + stats.total_completion_tokens
     : 0
 
+  const latencyTargetPct = useMemo(() => {
+    const ms = stats?.avg_ttft_ms ?? stats?.avg_total_latency_ms ?? 420
+    return Math.min(100, Math.max(12, Math.round((ms / 1000) * 100)))
+  }, [stats])
+
+  const sparkValues = useMemo(() => {
+    if (traces.length >= 4) {
+      const base = traces
+        .slice(0, 7)
+        .reverse()
+        .map((t) => Math.min(95, Math.max(24, Math.round((t.prompt_tokens + t.completion_tokens) / 10))))
+      while (base.length < 7) base.unshift(36)
+      return base
+    }
+    return [32, 45, 38, 62, 54, 78, 88]
+  }, [traces])
+
   return (
     <>
       <PageHeader
-        eyebrow="MAAS GATEWAY · LIVE CONTROL PLANE"
-        title="控制台总览"
+        eyebrow={`${formatTodayDate()} · 实时数据`}
+        title={`${getGreeting()}，${getAuthUsername()}`}
         desc={
           stats
-            ? `已纳管 ${models.length} 个模型，累计处理 ${stats.total_requests.toLocaleString()} 次请求，网关平均附加开销 ${stats.avg_gateway_overhead_ms.toFixed(2)} ms。`
+            ? `所有推理服务运行正常，已纳管 ${models.length} 个模型，累计处理 ${stats.total_requests.toLocaleString()} 次请求，网关平均附加开销 ${stats.avg_gateway_overhead_ms.toFixed(2)} ms。`
             : "实时连接 MaaS Gateway 控制面接口。"
         }
         actions={
@@ -194,7 +246,7 @@ export function Overview() {
             </strong>
             <p className="mt-0.5 text-xs text-[#8b7653]">
               当前消费 ¥{Number(warningCenter.cc.current_spend).toFixed(2)} / ¥
-              {Number(warningCenter.cc.monthly_budget).toFixed(2)}
+              {Number(warningCenter.cc.monthly_budget).toFixed(2)}，已触发软阈值提醒。
             </p>
           </div>
           <Link
@@ -206,6 +258,7 @@ export function Overview() {
         </div>
       )}
 
+      {/* 4 指标卡片 + 右侧嵌入式微型可视化 */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricShell
           index={0}
@@ -214,14 +267,24 @@ export function Overview() {
           iconClass="bg-info-bg text-info"
           value={(stats?.total_requests ?? 0).toLocaleString()}
           sub={`错误率 ${((stats?.error_rate ?? 0) * 100).toFixed(2)}% · Fallback ${((stats?.fallback_rate ?? 0) * 100).toFixed(2)}%`}
+          visual={
+            <div className="pointer-events-none absolute right-4 bottom-3.5 h-10 w-[86px]">
+              <SparkBars values={sparkValues} />
+            </div>
+          }
         />
         <MetricShell
           index={1}
-          label="Token 总用量"
+          label="Token 用量"
           icon={<Hash className="size-4" />}
           iconClass="bg-[#f2edff] text-[#7d57cc]"
           value={totalTokens.toLocaleString()}
-          sub={`Prompt ${(stats?.total_prompt_tokens ?? 0).toLocaleString()} / Completion ${(stats?.total_completion_tokens ?? 0).toLocaleString()}`}
+          sub={`Prompt ${(stats?.total_prompt_tokens ?? 0).toLocaleString()} / Out ${(stats?.total_completion_tokens ?? 0).toLocaleString()}`}
+          visual={
+            <div className="pointer-events-none absolute right-4 bottom-3 h-10 w-[100px]">
+              <SparkLine />
+            </div>
+          }
         />
         <MetricShell
           index={2}
@@ -230,22 +293,89 @@ export function Overview() {
           iconClass="bg-warning-bg text-warning"
           value={`¥${totalCost.toFixed(4)}`}
           sub={`涉及 ${billing.length} 个计费模型`}
+          visual={
+            <div className="pointer-events-none absolute right-3.5 bottom-3 flex items-center gap-2">
+              <SparkDonut percent={privateRatio} />
+              <small className="text-[9px] leading-tight text-muted-foreground">
+                私有模型
+                <br />
+                <b className="font-mono text-[11px] text-foreground">{privateRatio}%</b>
+              </small>
+            </div>
+          }
         />
         <MetricShell
           index={3}
-          label="平均 TTFT / 网关开销"
+          label="平均 TTFT"
           icon={<Gauge className="size-4" />}
           iconClass="bg-success-bg text-success"
-          value={stats?.avg_ttft_ms != null ? stats.avg_ttft_ms.toFixed(1) : "—"}
+          value={stats?.avg_ttft_ms != null ? stats.avg_ttft_ms.toFixed(0) : "—"}
           unit={stats?.avg_ttft_ms != null ? "ms" : undefined}
-          sub={`网关开销 ${(stats?.avg_gateway_overhead_ms ?? 0).toFixed(2)} ms · 总延迟 ${(stats?.avg_total_latency_ms ?? 0).toFixed(1)} ms`}
+          sub={`网关开销 ${(stats?.avg_gateway_overhead_ms ?? 0).toFixed(2)} ms`}
+          visual={
+            <div className="mt-3 flex items-center gap-2">
+              <div className="h-[5px] flex-1 overflow-hidden rounded-full bg-muted">
+                <span
+                  className="block h-full rounded-full bg-success transition-all"
+                  style={{ width: `${latencyTargetPct}%` }}
+                />
+              </div>
+              <span className="shrink-0 font-mono text-[9px] text-muted-foreground">
+                目标 &lt; 1s
+              </span>
+            </div>
+          }
         />
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[1fr_1.1fr]">
+      {/* 上层 2 列：请求趋势（1.55fr）+ 模型健康度（1fr） */}
+      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[1.55fr_1fr]">
+        <Panel
+          title="请求趋势"
+          subtitle={`过去 ${trendRange} 请求量与错误率`}
+          action={
+            <div className="inline-flex rounded-lg bg-muted p-0.5">
+              {rangeOptions.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => {
+                    setTrendRange(opt)
+                    toast("时间范围已切换", `当前展示：过去 ${opt}`)
+                  }}
+                  className={cn(
+                    "cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    trendRange === opt
+                      ? "bg-card font-semibold text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+          }
+          bodyClassName="pt-2"
+        >
+          <AreaTrend />
+          <div className="mt-3 flex items-center gap-5 text-[11px] text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              <i className="inline-block size-2 rounded-full bg-primary" />
+              成功请求
+            </span>
+            <span className="flex items-center gap-1.5">
+              <i className="inline-block size-2 rounded-full bg-[#dc6470]" />
+              错误请求{" "}
+              <b className="font-mono text-foreground">
+                {((stats?.error_rate ?? 0) * 100).toFixed(2)}%
+              </b>
+            </span>
+          </div>
+        </Panel>
+
         <Panel
           title="模型健康度"
-          subtitle="来自 /admin/v1/models 实时快照"
+          subtitle="实时状态"
           action={
             <Link to="/models" className="text-[11px] font-bold text-primary hover:underline">
               全部模型
@@ -259,14 +389,22 @@ export function Overview() {
             </p>
           ) : (
             <div>
-              {models.slice(0, 6).map((m) => (
+              {models.slice(0, 5).map((m) => (
                 <Link
                   key={m.model_id}
                   to="/models"
                   className="flex items-center gap-2.5 border-t border-border py-3 first:border-t-0 transition-colors hover:bg-accent/30"
                 >
                   <ModelLogo
-                    tone={m.provider === "deepseek" ? "deep" : "qwen"}
+                    tone={
+                      m.provider === "deepseek"
+                        ? "deep"
+                        : m.provider === "openai"
+                          ? "gpt"
+                          : m.provider === "zhipu"
+                            ? "glm"
+                            : "qwen"
+                    }
                     initial={m.model_id.slice(0, 1).toUpperCase()}
                     size="sm"
                   />
@@ -278,7 +416,7 @@ export function Overview() {
                   </div>
                   <div className="text-right">
                     <b className="block font-mono text-[10px]">{m.baseline_ttft_ms} ms</b>
-                    <small className="text-[8px] text-muted-foreground">基线 TTFT</small>
+                    <small className="text-[8px] text-muted-foreground">TTFT</small>
                   </div>
                   <Pill tone={statusTone[m.health_status]}>
                     {statusLabel[m.health_status]}
@@ -288,10 +426,22 @@ export function Overview() {
             </div>
           )}
         </Panel>
+      </div>
 
+      {/* 下层 2 列：路由分布（0.92fr）+ 实时事件（1.08fr） */}
+      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[0.92fr_1.08fr]">
         <Panel
           title="路由分布"
-          subtitle="按实际选用模型请求占比"
+          subtitle="按实际选用模型统计"
+          action={
+            <Link
+              to="/routing"
+              aria-label="查看路由策略"
+              className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <MoreHorizontal className="size-4" />
+            </Link>
+          }
           bodyClassName="pt-2"
         >
           {routeSegments.length === 0 ? (
@@ -324,15 +474,13 @@ export function Overview() {
             </div>
           )}
         </Panel>
-      </div>
 
-      <div className="mt-4">
         <Panel
-          title="最近请求事件"
-          subtitle="来自 /admin/v1/traces（点击查看全链路详情）"
+          title="实时事件"
+          subtitle="安全、路由与请求追踪动态"
           action={
             <Link to="/traces" className="text-[11px] font-bold text-primary hover:underline">
-              查看全部 Trace
+              查看 Trace
             </Link>
           }
           bodyClassName="pt-2"
@@ -343,22 +491,25 @@ export function Overview() {
             </p>
           ) : (
             <div>
-              {traces.map((t) => {
+              {traces.slice(0, 5).map((t) => {
                 const hasSafety = t.safety_events.length > 0
+                const isFallback = t.fallback_used
                 const Icon = hasSafety ? ShieldAlert : ArrowLeftRight
                 return (
                   <button
                     key={t.trace_id}
                     type="button"
                     onClick={() => openTrace(t.trace_id)}
-                    className="flex w-full items-center gap-2.5 border-t border-border px-0 py-2.5 text-left transition-colors hover:bg-accent/30 first:border-t-0"
+                    className="flex w-full cursor-pointer items-center gap-2.5 border-t border-border px-0 py-2.5 text-left transition-colors hover:bg-accent/30 first:border-t-0"
                   >
                     <span
                       className={cn(
                         "grid size-7 shrink-0 place-items-center rounded-md",
                         hasSafety || t.status_code >= 400
                           ? "bg-destructive-bg text-destructive"
-                          : "bg-info-bg text-info",
+                          : isFallback
+                            ? "bg-warning-bg text-warning"
+                            : "bg-info-bg text-info",
                       )}
                     >
                       <Icon className="size-3.5" />
@@ -373,7 +524,7 @@ export function Overview() {
                       </small>
                     </span>
                     <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">
-                      HTTP {t.status_code}
+                      {hasSafety ? "SAF" : isFallback ? "RTR-03" : `HTTP ${t.status_code}`}
                     </code>
                   </button>
                 )

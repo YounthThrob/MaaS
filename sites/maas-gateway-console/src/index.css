@@ -184,11 +184,24 @@
   animation: pulse-soft 2.2s ease-in-out infinite;
 }
 
+@keyframes login-dash {
+  to {
+    stroke-dashoffset: -160;
+  }
+}
+
+.login-flow-path {
+  animation: login-dash 12s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-rise-in {
     animation: none;
   }
   .pulse-dot {
+    animation: none;
+  }
+  .login-flow-path {
     animation: none;
   }
 }
