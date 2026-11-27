@@ -4,7 +4,7 @@
 models:
   - model_id: qwen-14b-private
     provider: vllm
-    upstream_model: Qwen2.5-14B-Instruct-AWQ
+    upstream_model: qwen-14b
     api_base: http://127.0.0.1:8000/v1
     api_key_ref: VLLM_LOCAL_API_KEY
     context_window: 8192

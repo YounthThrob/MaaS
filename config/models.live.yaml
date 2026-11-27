@@ -1,0 +1,75 @@
+# 真实联调模型配置：私有 RTX 4090 vLLM + 外部 DeepSeek API（REG-06）
+# 严禁填写明文 API Key；所有密钥均通过 .env 中的环境变量引用。
+
+models:
+  - model_id: qwen-14b-private
+    provider: vllm
+    upstream_model: qwen-14b
+    api_base: http://127.0.0.1:8000/v1
+    api_key_ref: VLLM_LOCAL_API_KEY
+    context_window: 8192
+    max_output_tokens: 4096
+    capabilities:
+      chat: true
+      streaming: true
+      tool_calling: true
+      json_schema: true
+      vision: false
+      reasoning: false
+    quality_tier: 4
+    baseline_ttft_ms: 350
+    input_price_per_1m: "0.00000000"
+    output_price_per_1m: "0.00000000"
+    currency: CNY
+    deployment_region: cn-xinjiang-private
+    deployment_type: private_gpu
+    compliance_level: L3_CONFIDENTIAL
+    health_status: active
+
+  - model_id: deepseek-chat
+    provider: deepseek
+    upstream_model: deepseek-chat
+    api_base: https://api.deepseek.com/v1
+    api_key_ref: DEEPSEEK_API_KEY
+    context_window: 65536
+    max_output_tokens: 8192
+    capabilities:
+      chat: true
+      streaming: true
+      tool_calling: true
+      json_schema: true
+      vision: false
+      reasoning: false
+    quality_tier: 5
+    baseline_ttft_ms: 600
+    input_price_per_1m: "2.00000000"
+    output_price_per_1m: "8.00000000"
+    currency: CNY
+    deployment_region: cn-beijing-cloud
+    deployment_type: public_api
+    compliance_level: L1_PUBLIC
+    health_status: active
+
+  - model_id: deepseek-reasoner
+    provider: deepseek
+    upstream_model: deepseek-reasoner
+    api_base: https://api.deepseek.com/v1
+    api_key_ref: DEEPSEEK_API_KEY
+    context_window: 65536
+    max_output_tokens: 8192
+    capabilities:
+      chat: true
+      streaming: true
+      tool_calling: false
+      json_schema: false
+      vision: false
+      reasoning: true
+    quality_tier: 5
+    baseline_ttft_ms: 1200
+    input_price_per_1m: "4.00000000"
+    output_price_per_1m: "16.00000000"
+    currency: CNY
+    deployment_region: cn-beijing-cloud
+    deployment_type: public_api
+    compliance_level: L1_PUBLIC
+    health_status: active
