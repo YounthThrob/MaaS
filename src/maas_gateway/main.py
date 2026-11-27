@@ -23,6 +23,7 @@ from maas_gateway.core.redis import close_redis_client, create_redis_client
 from maas_gateway.modules.adapters import AdapterService, StructuredOutputConfig
 from maas_gateway.modules.billing import BillingService, HttpWebhookNotifier
 from maas_gateway.modules.gateway import (
+    AdminAuthService,
     GatewayService,
     InMemorySlidingWindowRateLimiter,
     RateLimiter,
@@ -100,6 +101,13 @@ def create_app(
             rate_limiter=rate_limiter,
             default_rpm_limit=app_settings.default_rpm_limit,
             default_tpm_limit=app_settings.default_tpm_limit,
+        )
+        admin_auth_service = AdminAuthService(
+            session_factory,
+            app_clock,
+            app_settings.key_hash_salt.get_secret_value(),
+            session_ttl_seconds=app_settings.admin_session_ttl_seconds,
+            short_session_ttl_seconds=app_settings.admin_short_session_ttl_seconds,
         )
         http_client = httpx.AsyncClient(
             timeout=httpx.Timeout(
@@ -213,11 +221,17 @@ def create_app(
                 await registry_service.sync_from_config(Path(app_settings.models_config))
             else:
                 await registry_service.refresh_snapshot()
+            await admin_auth_service.ensure_bootstrap_admin(
+                app_settings.admin_bootstrap_username,
+                app_settings.admin_bootstrap_password.get_secret_value(),
+                app_settings.admin_bootstrap_display_name,
+            )
             application.state.registry_service = registry_service
             application.state.auth_cache = auth_cache
             application.state.redis_client = redis_client
             application.state.rate_limiter = rate_limiter
             application.state.gateway_service = gateway_service
+            application.state.admin_auth_service = admin_auth_service
             application.state.http_client = http_client
             application.state.adapter_service = adapter_service
             application.state.router_service = router_service

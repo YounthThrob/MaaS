@@ -52,6 +52,28 @@ class Settings(BaseSettings):
         default=SecretStr("change-me"),
         description="Master bearer token for /admin/v1 endpoints",
     )
+    admin_bootstrap_username: str = Field(
+        default="admin",
+        description="Initial super_admin username seeded when admin_users table is empty",
+    )
+    admin_bootstrap_password: SecretStr = Field(
+        default=SecretStr("admin123"),
+        description="Initial super_admin password seeded when admin_users table is empty",
+    )
+    admin_bootstrap_display_name: str = Field(
+        default="林默",
+        description="Initial super_admin display name",
+    )
+    admin_session_ttl_seconds: int = Field(
+        default=28800,
+        ge=60,
+        description="Admin console session TTL in seconds when remember_me=true (default 8h)",
+    )
+    admin_short_session_ttl_seconds: int = Field(
+        default=7200,
+        ge=60,
+        description="Admin console session TTL in seconds when remember_me=false (default 2h)",
+    )
     key_hash_salt: SecretStr = Field(
         default=SecretStr("change-me"),
         description="Salt for hashing virtual API keys",

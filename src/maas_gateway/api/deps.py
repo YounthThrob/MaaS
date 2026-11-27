@@ -8,9 +8,14 @@ from fastapi import Request
 from maas_gateway.core.config import Settings
 from maas_gateway.core.errors import AuthenticationError
 from maas_gateway.core.logging import get_logger
-from maas_gateway.core.security import verify_secret_token
+from maas_gateway.core.security import ADMIN_SESSION_PREFIX, verify_secret_token
 from maas_gateway.modules.billing import BillingService
-from maas_gateway.modules.gateway import AuthContext, GatewayService
+from maas_gateway.modules.gateway import (
+    AdminAuthService,
+    AdminPrincipal,
+    AuthContext,
+    GatewayService,
+)
 from maas_gateway.modules.observability import ObservabilityService
 from maas_gateway.modules.registry import ModelHealthChecker, RegistryService
 from maas_gateway.modules.router import RouterService
@@ -20,8 +25,35 @@ _BEARER_PREFIX = "Bearer "
 _logger = get_logger("maas_gateway.admin_auth")
 
 
-def _verify_admin_token(request: Request, *, error_code: str) -> None:
-    """Validate Authorization: Bearer <MAAS_ADMIN_MASTER_TOKEN> using constant-time comparison."""
+def get_admin_auth_service(request: Request) -> AdminAuthService:
+    """Return the singleton AdminAuthService mounted on app.state."""
+    return cast(AdminAuthService, request.app.state.admin_auth_service)
+
+
+async def _verify_admin_token(request: Request, *, error_code: str) -> AdminPrincipal:
+    """Validate either a short-lived adm-maas-* session token or MAAS_ADMIN_MASTER_TOKEN."""
+    auth_header = request.headers.get("authorization")
+    if not auth_header or not auth_header.startswith(_BEARER_PREFIX):
+        _logger.warning("admin_auth_failed", reason="missing_or_malformed_header")
+        raise AuthenticationError(
+            "Invalid or missing admin token",
+            code=error_code,
+        )
+
+    provided = auth_header[len(_BEARER_PREFIX) :].strip()
+    if not provided:
+        _logger.warning("admin_auth_failed", reason="empty_token")
+        raise AuthenticationError(
+            "Invalid or missing admin token",
+            code=error_code,
+        )
+
+    if provided.startswith(ADMIN_SESSION_PREFIX):
+        auth_service = get_admin_auth_service(request)
+        principal = await auth_service.authenticate_session(provided, error_code=error_code)
+        request.state.admin_principal = principal
+        return principal
+
     settings = cast(Settings, request.app.state.settings)
     expected = settings.admin_master_token.get_secret_value()
     if not expected:
@@ -31,15 +63,6 @@ def _verify_admin_token(request: Request, *, error_code: str) -> None:
             code=error_code,
         )
 
-    auth_header = request.headers.get("authorization")
-    if not auth_header or not auth_header.startswith(_BEARER_PREFIX):
-        _logger.warning("admin_auth_failed", reason="missing_or_malformed_header")
-        raise AuthenticationError(
-            "Invalid or missing admin token",
-            code=error_code,
-        )
-
-    provided = auth_header[len(_BEARER_PREFIX) :]
     if not verify_secret_token(provided, expected):
         _logger.warning("admin_auth_failed", reason="token_mismatch")
         raise AuthenticationError(
@@ -47,15 +70,26 @@ def _verify_admin_token(request: Request, *, error_code: str) -> None:
             code=error_code,
         )
 
+    principal = AdminPrincipal(
+        auth_type="master_token",
+        user_id="adm_master",
+        username="master",
+        display_name="Master Token",
+        role="super_admin",
+        session_id=None,
+    )
+    request.state.admin_principal = principal
+    return principal
 
-def require_admin(request: Request) -> None:
-    """Admin Master Token guard for /admin/v1/models (error code: invalid_admin_token)."""
-    _verify_admin_token(request, error_code="invalid_admin_token")
+
+async def require_admin(request: Request) -> AdminPrincipal:
+    """Control-plane guard for /admin/v1/* (error code: invalid_admin_token)."""
+    return await _verify_admin_token(request, error_code="invalid_admin_token")
 
 
-def require_admin_api_key(request: Request) -> None:
-    """Admin Master Token guard for /admin/v1/tenants|cost-centers|keys (invalid_api_key)."""
-    _verify_admin_token(request, error_code="invalid_api_key")
+async def require_admin_api_key(request: Request) -> AdminPrincipal:
+    """Control-plane guard for /admin/v1/tenants|cost-centers|keys (invalid_api_key)."""
+    return await _verify_admin_token(request, error_code="invalid_api_key")
 
 
 def get_registry_service(request: Request) -> RegistryService:

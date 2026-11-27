@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { titleForPath } from "@/data/nav"
-import { clearAuth, getAuthUsername } from "@/lib/api"
+import { api, clearAuth, getAuthUsername } from "@/lib/api"
 import { useUI } from "@/lib/ui-context"
 
 export function Topbar() {
@@ -47,9 +47,14 @@ export function Topbar() {
     }
   }
 
-  function handleLogout() {
+  async function handleLogout() {
+    try {
+      await api.logout()
+    } catch {
+      // 网络异常或会话已失效时仍清除本地登录态
+    }
     clearAuth()
-    toast("已退出登录", "会话已清除，请重新登录控制台")
+    toast("已退出登录", "服务端会话已撤销，请重新登录控制台")
     navigate("/login", { replace: true })
   }
 
@@ -118,7 +123,7 @@ export function Topbar() {
               帮助与文档
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={handleLogout}>
+            <DropdownMenuItem variant="destructive" onClick={() => void handleLogout()}>
               退出登录
             </DropdownMenuItem>
           </DropdownMenuContent>

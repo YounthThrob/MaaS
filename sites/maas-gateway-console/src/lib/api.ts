@@ -14,17 +14,29 @@ export function setApiBase(base: string): void {
 }
 
 export function getAdminToken(): string {
-  return window.localStorage.getItem(STORAGE_ADMIN_TOKEN) ?? "change-me"
+  return (
+    window.sessionStorage.getItem(STORAGE_ADMIN_TOKEN) ??
+    window.localStorage.getItem(STORAGE_ADMIN_TOKEN) ??
+    ""
+  )
 }
 
-export function setAdminToken(token: string): void {
-  window.localStorage.setItem(STORAGE_ADMIN_TOKEN, token.trim())
+export function setAdminToken(token: string, remember = true): void {
+  const clean = token.trim()
+  if (remember) {
+    window.localStorage.setItem(STORAGE_ADMIN_TOKEN, clean)
+    window.sessionStorage.removeItem(STORAGE_ADMIN_TOKEN)
+  } else {
+    window.sessionStorage.setItem(STORAGE_ADMIN_TOKEN, clean)
+    window.localStorage.removeItem(STORAGE_ADMIN_TOKEN)
+  }
 }
 
 export function isAuthenticated(): boolean {
   return (
-    window.localStorage.getItem(STORAGE_AUTH_SESSION) === "1" ||
-    window.sessionStorage.getItem(STORAGE_AUTH_SESSION) === "1"
+    (window.localStorage.getItem(STORAGE_AUTH_SESSION) === "1" ||
+      window.sessionStorage.getItem(STORAGE_AUTH_SESSION) === "1") &&
+    Boolean(getAdminToken())
   )
 }
 
@@ -43,8 +55,8 @@ export function setAuthenticated(remember: boolean, username = "林默"): void {
 
 export function getAuthUsername(): string {
   return (
-    window.localStorage.getItem(STORAGE_AUTH_USER) ??
     window.sessionStorage.getItem(STORAGE_AUTH_USER) ??
+    window.localStorage.getItem(STORAGE_AUTH_USER) ??
     "林默"
   )
 }
@@ -52,6 +64,8 @@ export function getAuthUsername(): string {
 export function clearAuth(): void {
   window.localStorage.removeItem(STORAGE_AUTH_SESSION)
   window.sessionStorage.removeItem(STORAGE_AUTH_SESSION)
+  window.localStorage.removeItem(STORAGE_ADMIN_TOKEN)
+  window.sessionStorage.removeItem(STORAGE_ADMIN_TOKEN)
 }
 
 export class ApiError extends Error {
@@ -320,6 +334,24 @@ export interface RequestTraceRecord {
   created_at: string
 }
 
+export interface AdminUserResponse {
+  id: string
+  username: string
+  display_name: string
+  role: string
+  status: string
+  last_login_at: string | null
+  created_at: string
+}
+
+export interface AdminLoginResponse {
+  access_token: string
+  token_type: "bearer"
+  expires_at: string
+  expires_in: number
+  user: AdminUserResponse
+}
+
 export interface StatsOverviewResponse {
   total_requests: number
   error_requests: number
@@ -340,6 +372,24 @@ export const api = {
   checkHealth: () => request<{ status: string }>("/health", { skipAuth: true }),
   checkReadiness: () =>
     request<{ status: string; database: string }>("/health/ready", { skipAuth: true }),
+
+  // Admin Console Auth
+  login: (payload: { username: string; password: string; remember_me: boolean }) =>
+    request<AdminLoginResponse>("/admin/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      skipAuth: true,
+    }),
+  logout: () =>
+    request<void>("/admin/v1/auth/logout", {
+      method: "POST",
+    }),
+  getMe: () => request<AdminUserResponse>("/admin/v1/auth/me"),
+  changePassword: (payload: { current_password: string; new_password: string }) =>
+    request<void>("/admin/v1/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Models
   listModels: (limit = 100) =>

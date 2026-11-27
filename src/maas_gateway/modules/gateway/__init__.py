@@ -1,5 +1,15 @@
 """Gateway module public exports (api-gateway)."""
 
+from maas_gateway.modules.gateway.admin_auth_schemas import (
+    AdminChangePasswordRequest,
+    AdminLoginRequest,
+    AdminLoginResponse,
+    AdminUserResponse,
+)
+from maas_gateway.modules.gateway.admin_auth_service import (
+    AdminAuthService,
+    AdminPrincipal,
+)
 from maas_gateway.modules.gateway.cache import VirtualKeyCache
 from maas_gateway.modules.gateway.rate_limiter import (
     InMemorySlidingWindowRateLimiter,
@@ -31,6 +41,12 @@ from maas_gateway.modules.gateway.schemas import (
 from maas_gateway.modules.gateway.service import GatewayService
 
 __all__ = [
+    "AdminAuthService",
+    "AdminChangePasswordRequest",
+    "AdminLoginRequest",
+    "AdminLoginResponse",
+    "AdminPrincipal",
+    "AdminUserResponse",
     "AuthContext",
     "ComplianceLevel",
     "CostCenterCreateRequest",

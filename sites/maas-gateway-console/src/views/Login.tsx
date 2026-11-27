@@ -4,7 +4,6 @@ import { cn } from "cn"
 import {
   api,
   ApiError,
-  getAdminToken,
   setAdminToken,
   setAuthenticated,
 } from "@/lib/api"
@@ -14,7 +13,7 @@ export function Login() {
   const navigate = useNavigate()
   const { toast } = useUI()
   const [username, setUsername] = useState("admin")
-  const [password, setPassword] = useState(() => getAdminToken() || "change-me")
+  const [password, setPassword] = useState("admin123")
   const [showPassword, setShowPassword] = useState(false)
   const [remember, setRemember] = useState(true)
   const [loading, setLoading] = useState(false)
@@ -35,26 +34,27 @@ export function Login() {
     const uEmpty = !username.trim()
     const pEmpty = !password.trim()
     setUsernameError(uEmpty)
-    setPasswordError(pEmpty ? "请输入 Admin Master Token / 密码" : null)
+    setPasswordError(pEmpty ? "请输入密码" : null)
     if (uEmpty || pEmpty) return
 
     setLoading(true)
-    setAdminToken(password.trim())
-    const displayName = username.trim() === "admin" ? "林默" : username.trim()
-
     try {
-      await api.getStatsOverview()
-      setAuthenticated(remember, displayName)
-      toast("登录成功", "已连接到 MaaS Gateway 控制面")
+      const res = await api.login({
+        username: username.trim(),
+        password,
+        remember_me: remember,
+      })
+      setAdminToken(res.access_token, remember)
+      setAuthenticated(remember, res.user.display_name || res.user.username)
+      toast("登录成功", `欢迎回来，${res.user.display_name || res.user.username}`)
       navigate("/", { replace: true })
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        setPasswordError("Admin Token 鉴权失败，请检查 MAAS_ADMIN_MASTER_TOKEN")
+        setPasswordError(err.message || "用户名或密码错误")
       } else {
-        // 后端未启动或跨源不可达时仍允许进入控制台，方便在系统设置中排查连接
-        setAuthenticated(remember, displayName)
-        toast("已进入控制台", "网关控制面暂未响应，可在「系统设置」检查 API 地址", "error")
-        navigate("/", { replace: true })
+        setPasswordError(
+          err instanceof ApiError ? err.message : "无法连接网关认证服务，请确认后端已启动",
+        )
       }
     } finally {
       setLoading(false)
@@ -249,8 +249,9 @@ export function Login() {
               i
             </span>
             <p className="m-0 text-[12px] leading-[1.5] text-[#626080]">
-              <strong>控制面认证</strong> · 密码字段将作为 Admin Master Token
-              校验 <code className="font-mono text-[11px]">/admin/v1/*</code> 接口。
+              <strong>短期会话认证</strong> · 通过{" "}
+              <code className="font-mono text-[11px]">POST /admin/v1/auth/login</code>{" "}
+              签发可撤销的短期会话令牌，与数据面 Key 完全隔离。
             </p>
           </div>
 
@@ -293,7 +294,7 @@ export function Login() {
                 className="text-[13px] font-bold text-[#4e5462]"
                 htmlFor="login-password"
               >
-                密码 / Admin Token
+                密码
               </label>
               <button
                 type="button"
@@ -334,7 +335,7 @@ export function Login() {
               </button>
             </div>
             <p className="mt-[7px] text-[11px] leading-[1.5] text-[#999faa]">
-              演示账号：admin · 本地默认 Token：change-me
+              初始管理员：admin · 默认密码：admin123（可在 .env 中修改）
             </p>
             {passwordError && (
               <p role="alert" className="mt-1.5 text-[11px] text-[#ca4d58]">

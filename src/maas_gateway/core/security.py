@@ -10,11 +10,61 @@ from maas_gateway.core.errors import InternalServerError
 
 ENV_VAR_NAME_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 VIRTUAL_KEY_PREFIX = "sk-maas-"
+ADMIN_SESSION_PREFIX = "adm-maas-"
+_SCRYPT_N = 16384
+_SCRYPT_R = 8
+_SCRYPT_P = 1
+_SCRYPT_DKLEN = 32
 
 
 def generate_virtual_key() -> str:
     """Generate a high-entropy virtual API key in the format sk-maas-<32hex>."""
     return f"{VIRTUAL_KEY_PREFIX}{secrets.token_hex(16)}"
+
+
+def generate_admin_session_token() -> str:
+    """Generate a high-entropy admin session token in the format adm-maas-<64hex>."""
+    return f"{ADMIN_SESSION_PREFIX}{secrets.token_hex(32)}"
+
+
+def hash_password(password: str) -> str:
+    """Hash a password with per-password random salt using stdlib hashlib.scrypt."""
+    salt = secrets.token_bytes(16)
+    derived = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=_SCRYPT_N,
+        r=_SCRYPT_R,
+        p=_SCRYPT_P,
+        dklen=_SCRYPT_DKLEN,
+    )
+    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt.hex()}${derived.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify a plaintext password against a stored scrypt hash in constant time."""
+    if not password or not stored_hash:
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 6 or parts[0] != "scrypt":
+        return False
+    try:
+        n = int(parts[1])
+        r = int(parts[2])
+        p = int(parts[3])
+        salt = bytes.fromhex(parts[4])
+        expected = bytes.fromhex(parts[5])
+    except ValueError:
+        return False
+    derived = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=n,
+        r=r,
+        p=p,
+        dklen=len(expected),
+    )
+    return hmac.compare_digest(derived, expected)
 
 
 def hash_virtual_key(plaintext: str, salt: str) -> str:
