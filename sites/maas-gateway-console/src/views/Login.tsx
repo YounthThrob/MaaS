@@ -114,77 +114,106 @@ export function Login() {
           </h1>
         </div>
 
-        {/* Pipeline Orbit Visual */}
+        {/* Pipeline Orbit Visual — unified 560x330 coordinate system */}
         <div
           aria-label="请求处理链路示意"
-          className="relative mt-[30px] h-[330px] w-full max-w-[620px] origin-top-left max-lg:scale-[0.82]"
+          className="relative mt-8 aspect-[560/330] w-full max-w-[560px]"
         >
-          <div className="absolute top-[32px] left-[155px] size-[250px] rounded-full border border-[#7f7de0]/15" />
-          <div className="absolute -top-[10px] left-[114px] size-[335px] rounded-full border border-[#44b397]/[0.09]" />
+          {/* 同心轨道圆（以 MaaS Gateway 核心节点为圆心） */}
+          <div className="pointer-events-none absolute top-1/2 left-[44.64%] size-[230px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#7f7de0]/15" />
+          <div className="pointer-events-none absolute top-1/2 left-[44.64%] size-[316px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#44b397]/[0.09]" />
 
-          <div className="absolute top-[129px] left-[206px] z-2 grid size-[112px] place-content-center rounded-full border border-[#827ef4]/45 bg-[#252739]/92 text-center shadow-[0_0_0_11px_rgba(92,88,217,0.07),0_22px_50px_rgba(0,0,0,0.25)]">
+          {/* 连接路径（严格对齐节点中心，z-0 位于节点卡片下方） */}
+          <svg
+            viewBox="0 0 560 330"
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-0 size-full"
+          >
+            <defs>
+              <linearGradient
+                id="login-flow"
+                gradientUnits="userSpaceOnUse"
+                x1="68"
+                y1="165"
+                x2="478"
+                y2="165"
+              >
+                <stop stopColor="#837ffc" />
+                <stop offset="1" stopColor="#4ed2b2" />
+              </linearGradient>
+            </defs>
+            {/* 01 Client -> MaaS Gateway */}
+            <path
+              d="M 68 165 C 128 165, 165 165, 250 165"
+              fill="none"
+              stroke="url(#login-flow)"
+              strokeWidth="1.8"
+              strokeDasharray="5 7"
+              opacity="0.78"
+              className="login-flow-path"
+            />
+            {/* MaaS Gateway -> 02 Safety */}
+            <path
+              d="M 250 165 C 325 125, 365 68, 456 68"
+              fill="none"
+              stroke="url(#login-flow)"
+              strokeWidth="1.8"
+              strokeDasharray="5 7"
+              opacity="0.78"
+              className="login-flow-path"
+            />
+            {/* MaaS Gateway -> 03 Router */}
+            <path
+              d="M 250 165 C 340 165, 390 165, 478 165"
+              fill="none"
+              stroke="url(#login-flow)"
+              strokeWidth="1.8"
+              strokeDasharray="5 7"
+              opacity="0.78"
+              className="login-flow-path"
+            />
+            {/* MaaS Gateway -> 04 Models */}
+            <path
+              d="M 250 165 C 325 205, 365 262, 456 262"
+              fill="none"
+              stroke="url(#login-flow)"
+              strokeWidth="1.8"
+              strokeDasharray="5 7"
+              opacity="0.78"
+              className="login-flow-path"
+            />
+          </svg>
+
+          {/* 核心节点 MaaS Gateway (250, 165) */}
+          <div className="absolute top-1/2 left-[44.64%] z-10 grid size-[112px] -translate-x-1/2 -translate-y-1/2 place-content-center rounded-full border border-[#827ef4]/45 bg-[#202334] text-center shadow-[0_0_0_11px_rgba(92,88,217,0.08),0_22px_50px_rgba(0,0,0,0.3)]">
             <span className="pointer-events-none absolute inset-[9px] rounded-full border border-white/[0.08]" />
             <strong className="text-[18px]">MaaS</strong>
             <small className="mt-[3px] text-[11px] text-[#969cac]">Gateway</small>
           </div>
 
-          <div className="absolute top-[186px] left-[26px] z-3 flex items-center gap-2 rounded-[9px] border border-[#343947] bg-[#1a1e29] px-3 py-[9px] text-[13px] text-[#c7cbd5] shadow-[0_10px_25px_rgba(0,0,0,0.18)]">
+          {/* 01 Client (68, 165) */}
+          <div className="absolute top-1/2 left-[12.14%] z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 whitespace-nowrap rounded-[9px] border border-[#343947] bg-[#1a1e29] px-3 py-[9px] text-[13px] text-[#c7cbd5] shadow-[0_10px_25px_rgba(0,0,0,0.22)]">
             <i className="text-[10px] font-bold not-italic text-[#7773ef]">01</i>
             <span>Client</span>
           </div>
-          <div className="absolute top-[43px] left-[352px] z-3 flex items-center gap-2 rounded-[9px] border border-[#343947] bg-[#1a1e29] px-3 py-[9px] text-[13px] text-[#c7cbd5] shadow-[0_10px_25px_rgba(0,0,0,0.18)]">
+
+          {/* 02 Safety (456, 68) */}
+          <div className="absolute top-[20.61%] left-[81.43%] z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 whitespace-nowrap rounded-[9px] border border-[#343947] bg-[#1a1e29] px-3 py-[9px] text-[13px] text-[#c7cbd5] shadow-[0_10px_25px_rgba(0,0,0,0.22)]">
             <i className="text-[10px] font-bold not-italic text-[#7773ef]">02</i>
             <span>Safety</span>
           </div>
-          <div className="absolute top-[218px] left-[378px] z-3 flex items-center gap-2 rounded-[9px] border border-[#343947] bg-[#1a1e29] px-3 py-[9px] text-[13px] text-[#c7cbd5] shadow-[0_10px_25px_rgba(0,0,0,0.18)]">
+
+          {/* 03 Router (478, 165) */}
+          <div className="absolute top-1/2 left-[85.36%] z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 whitespace-nowrap rounded-[9px] border border-[#343947] bg-[#1a1e29] px-3 py-[9px] text-[13px] text-[#c7cbd5] shadow-[0_10px_25px_rgba(0,0,0,0.22)]">
             <i className="text-[10px] font-bold not-italic text-[#7773ef]">03</i>
             <span>Router</span>
           </div>
-          <div className="absolute top-[118px] right-2 z-3 flex items-center gap-2 rounded-[9px] border border-[#343947] bg-[#1a1e29] px-3 py-[9px] text-[13px] text-[#c7cbd5] shadow-[0_10px_25px_rgba(0,0,0,0.18)] max-lg:right-10">
+
+          {/* 04 Models (456, 262) */}
+          <div className="absolute top-[79.39%] left-[81.43%] z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 whitespace-nowrap rounded-[9px] border border-[#343947] bg-[#1a1e29] px-3 py-[9px] text-[13px] text-[#c7cbd5] shadow-[0_10px_25px_rgba(0,0,0,0.22)]">
             <i className="text-[10px] font-bold not-italic text-[#7773ef]">04</i>
             <span>Models</span>
           </div>
-
-          <svg
-            viewBox="0 0 560 330"
-            preserveAspectRatio="none"
-            aria-hidden
-            className="absolute inset-0 size-full"
-          >
-            <defs>
-              <linearGradient id="login-flow" x1="0" x2="1">
-                <stop stopColor="#837ffc" />
-                <stop offset="1" stopColor="#4ed2b2" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M82 206 C138 206 150 165 206 165"
-              fill="none"
-              stroke="url(#login-flow)"
-              strokeWidth="1.7"
-              strokeDasharray="5 8"
-              opacity="0.7"
-              className="login-flow-path"
-            />
-            <path
-              d="M274 132 C311 80 354 72 412 86"
-              fill="none"
-              stroke="url(#login-flow)"
-              strokeWidth="1.7"
-              strokeDasharray="5 8"
-              opacity="0.7"
-              className="login-flow-path"
-            />
-            <path
-              d="M282 194 C336 224 370 244 445 238"
-              fill="none"
-              stroke="url(#login-flow)"
-              strokeWidth="1.7"
-              strokeDasharray="5 8"
-              opacity="0.7"
-              className="login-flow-path"
-            />
-          </svg>
         </div>
 
         {/* Trust Row */}
