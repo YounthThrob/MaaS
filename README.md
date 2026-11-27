@@ -2,6 +2,18 @@
 
 **企业级多模型接入与治理网关（Model-as-a-Service Gateway）** —— 对外提供 100% OpenAI 兼容接口，统一纳管私有 GPU 推理节点（vLLM / SGLang）与外部云模型 API（DeepSeek / OpenAI / 智谱等），内置多租户鉴权、智能路由与合规降级、Prompt/Tool 适配、精确计量计费、双阶段安全护栏、全链路观测以及可视化企业管理控制台。
 
+![MaaS Gateway 控制台总览](docs/images/console-overview.png)
+
+---
+
+## 控制台界面预览
+
+| 企业管理后台登录 | 模型注册中心 |
+| :---: | :---: |
+| ![登录页](docs/images/console-login.png) | ![模型中心](docs/images/console-models.png) |
+| **用量与账单预算** | **双阶段安全护栏策略** |
+| ![用量与账单](docs/images/console-billing.png) | ![安全策略](docs/images/console-safety.png) |
+
 ---
 
 ## 核心特性
